@@ -415,3 +415,23 @@ def test_unannotated_csv_cannot_silently_pass(runner, csv_manifest, tmp_path):
     csv_manifest.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="explicit csv_table"):
         runner.run(csv_manifest, tmp_path / "report")
+
+
+def test_pdf_cell_requires_exact_location_even_for_empty_values(runner, tmp_path):
+    page = ParsedPageResult(1, "A 55", tables=[{"rows": [["A", ""], ["B", "55"]]}])
+    parsed = ParsedDocumentResult("scan.pdf", "scan.pdf", "simple", pages=[page])
+    cell = {"kind": "pdf_cell", "page": 1, "table": 1, "row": 2, "column": 2, "expected": "55"}
+    checks = [
+        cell,
+        dict(cell, row=1),
+        dict(cell, row=1, expected=""),
+        dict(cell, column=3, expected=""),
+    ]
+    assert [r["status"] for r in runner.check_semantics(tmp_path / "scan.pdf", parsed, checks)] == [
+        "passed",
+        "failed",
+        "passed",
+        "failed",
+    ]
+    with pytest.raises(ValueError, match="Invalid PDF cell"):
+        runner._validate_check(dict(cell, row=0), ".pdf")

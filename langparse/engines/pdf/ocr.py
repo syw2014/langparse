@@ -71,21 +71,32 @@ def ocr_page_text(
     resolution: int = DEFAULT_RESOLUTION,
 ) -> str:
     """Rasterise a page and return the recognised text, one line per detection."""
+    return recognize_page(page, recogniser, resolution, detect_tables=False)[0]
+
+
+def recognize_page(page, recogniser, resolution, *, detect_tables=True):
+    """Recognise once and reuse boxes for the structured and Markdown views."""
     image = page.to_image(resolution=resolution).original
     result, _elapsed = recogniser(image)
     if not result:
-        return ""
+        return "", [], ""
 
     lines = []
     for detection in result:
         # rapidocr yields [box, text, score]; be tolerant of shape changes.
         if isinstance(detection, (list, tuple)) and len(detection) >= 2:
-            text = detection[1]
+            box, text = detection[:2]
         else:
-            text = detection
+            box, text = None, detection
         if isinstance(text, str) and text.strip():
-            lines.append(text.strip())
-    return "\n".join(lines)
+            lines.append((box, text.strip()))
+    plain = "\n".join(text for _, text in lines)
+    if not detect_tables:
+        return plain, [], plain
+    from langparse.engines.pdf.ocr_tables import recover_tables
+
+    tables, markdown = recover_tables(image, lines)
+    return plain, tables, markdown
 
 
 def load_recogniser() -> Callable[[Any], tuple[Any, Any]]:

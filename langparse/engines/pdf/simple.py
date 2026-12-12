@@ -8,7 +8,7 @@ from langparse.engines.pdf.ocr import (
     DEFAULT_RESOLUTION,
     load_recogniser,
     needs_ocr,
-    ocr_page_text,
+    recognize_page,
 )
 from langparse.progress import ProgressCallback, ProgressReporter
 
@@ -63,16 +63,20 @@ class SimplePDFEngine(BasePDFEngine):
             for i, page in enumerate(pdf.pages):
                 text = page.extract_text() or ""
                 ocr_applied = False
+                ocr_issue = None
+                tables, table_markdown = self._extract_tables(page)
+                markdown_content = text
 
                 if self.enable_ocr and needs_ocr(page, min_chars=self.ocr_min_chars):
-                    recovered = self._run_ocr(page)
+                    recovered, inferred, rendered, ocr_issue = self._recognize_page(
+                        page, detect_tables=not tables
+                    )
                     if recovered:
                         text = recovered
+                        markdown_content = rendered
+                        tables.extend(inferred)
                         ocr_applied = True
 
-                tables, table_markdown = self._extract_tables(page)
-
-                markdown_content = text
                 if table_markdown:
                     markdown_content = "\n\n".join([text, "\n".join(table_markdown)]).strip()
 
@@ -88,6 +92,7 @@ class SimplePDFEngine(BasePDFEngine):
                     images=[],
                     metadata={
                         "engine_name": "simple",
+                        **({"ocr_issue": ocr_issue} if ocr_issue else {}),
                         "ocr_applied": ocr_applied,
                         "ocr_text_chars": len(text) if ocr_applied else 0,
                     },
@@ -95,13 +100,19 @@ class SimplePDFEngine(BasePDFEngine):
 
     def _run_ocr(self, page) -> str:
         """Recognise a page, degrading to no text rather than failing the parse."""
+        return self._recognize_page(page, detect_tables=False)[0]
+
+    def _recognize_page(self, page, *, detect_tables):
         try:
             with self._ocr_lock:
                 recogniser = self._build_recogniser_if_needed()
-                return ocr_page_text(page, recogniser, resolution=self.ocr_resolution)
+                plain, tables, markdown = recognize_page(
+                    page, recogniser, self.ocr_resolution, detect_tables=detect_tables
+                )
+                return plain, tables, markdown, None if plain else "no_text"
         except ImportError:
             # rapidocr absent: the page keeps whatever thin text layer it had.
-            return ""
+            return "", [], "", "unavailable"
 
     def _resolve_recogniser(self):
         with self._ocr_lock:

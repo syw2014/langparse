@@ -145,6 +145,7 @@ def _validate_check(check, suffix):
         "row_role": {"kind", "sheet", "source_range", "expected"},
         "pdf_text": {"kind", "page", "text"},
         "pdf_table": {"kind", "page", "minimum"},
+        "pdf_cell": {"kind", "page", "table", "row", "column", "expected"},
     }
     if kind not in fields or set(check) != fields[kind]:
         raise ValueError("Invalid semantic check fields")
@@ -162,13 +163,18 @@ def _validate_check(check, suffix):
             or any(not isinstance(value, str) for value in check["headers"])
         ):
             raise ValueError("Invalid CSV source annotation")
-    elif kind in {"pdf_text", "pdf_table"}:
+    elif kind in {"pdf_text", "pdf_table", "pdf_cell"}:
         if suffix != ".pdf" or type(check["page"]) is not int or check["page"] < 1:
             raise ValueError("Invalid PDF page check")
         if kind == "pdf_text" and (not isinstance(check["text"], str) or not check["text"].strip()):
             raise ValueError("Invalid PDF text check")
         if kind == "pdf_table" and (type(check["minimum"]) is not int or check["minimum"] < 1):
             raise ValueError("Invalid PDF table check")
+        if kind == "pdf_cell" and (
+            any(type(check[k]) is not int or check[k] < 1 for k in ("table", "row", "column"))
+            or not isinstance(check["expected"], str)
+        ):
+            raise ValueError("Invalid PDF cell check")
     else:
         if suffix in {".pdf", ".csv"} or not isinstance(check["sheet"], str) or not check["sheet"]:
             raise ValueError("Invalid workbook check")
@@ -430,6 +436,24 @@ def check_semantics(path, parsed, checks):
                         "expected": check["text"],
                         "actual": "found" if found else "not_found",
                         "status": "passed" if found else "failed",
+                    }
+                )
+                continue
+            if kind == "pdf_cell":
+                pages = [p for p in parsed.pages if p.page_number == check["page"]]
+                actual = None
+                if len(pages) == 1:
+                    try:
+                        table = pages[0].tables[check["table"] - 1]
+                        actual = table["rows"][check["row"] - 1][check["column"] - 1]
+                    except (IndexError, KeyError, TypeError):
+                        pass
+                results.append(
+                    {
+                        "check": check,
+                        "expected": check["expected"],
+                        "actual": actual,
+                        "status": "passed" if actual == check["expected"] else "failed",
                     }
                 )
                 continue

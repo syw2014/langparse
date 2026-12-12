@@ -298,3 +298,83 @@ def test_simple_and_deepdoc_agree_on_ocr_applied_for_a_born_digital_page(monkeyp
 
     assert simple_pages[0].metadata["ocr_applied"] is False
     assert deepdoc_pages[0].metadata["ocr_applied"] is False
+
+
+def test_ruled_scan_recovers_cells_without_duplicating_text(monkeypatch):
+    import pytest
+
+    pytest.importorskip("cv2")
+    from PIL import Image, ImageDraw
+
+    from langparse.engines.pdf.simple import SimplePDFEngine
+
+    raster = Image.new("RGB", (600, 400), "white")
+    pen = ImageDraw.Draw(raster)
+    for x in (30, 180, 390, 570):
+        pen.line((x, 100, x, 300), fill="black", width=2)
+    for y in (100, 200, 300):
+        pen.line((30, y, 570, y), fill="black", width=2)
+
+    def word(x, y, text):
+        return [[[x, y], [x + 40, y], [x + 40, y + 16], [x, y + 16]], text, 0.99]
+
+    detections = [
+        word(80, 35, "说明"),
+        word(80, 120, "编号"),
+        word(240, 120, "名称"),
+        word(460, 120, "金额"),
+        word(80, 230, "037"),
+        word(460, 220, "3|4"),
+        word(460, 255, "万元"),
+        [None, "未定位", 0.9],
+    ]
+    page = ScannedPage(images=[full_page_image()])
+    page.to_image = lambda resolution: type("Raster", (), {"original": raster})
+    _patch_pdfplumber(monkeypatch, [page])
+    engine = SimplePDFEngine(recogniser=lambda image: (detections, 0))
+    (result,) = engine.process(Path("scan.pdf"))
+    (table,) = result.tables
+    assert table["rows"] == [["编号", "名称", "金额"], ["037", "", "3|4 万元"]]
+    assert table["source"] == "ocr_grid"
+    assert table["image_size_px"] == [600, 400]
+    assert result.markdown_content.count("037") == 1
+    assert r"| 037 |  | 3\|4 万元 |" in result.markdown_content
+    assert result.markdown_content.startswith("说明")
+    assert result.markdown_content.endswith("未定位")
+    assert result.plain_text == "\n".join(d[1] for d in detections)
+
+    # Aligned OCR words alone are insufficient evidence for ruled cells.
+    pen.rectangle((0, 0, 599, 399), fill="white")
+    (plain,) = engine.process(Path("scan.pdf"))
+    assert plain.tables == []
+    assert plain.markdown_content == result.plain_text
+
+
+def test_unread_scan_is_partial_even_with_watermark(monkeypatch, tmp_path):
+    from langparse.engines.pdf.simple import SimplePDFEngine
+    from langparse.services.parse_service import ParseService
+
+    def missing():
+        raise ImportError("OCR unavailable")
+
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("langparse.engines.pdf.simple.load_recogniser", missing)
+    _patch_pdfplumber(monkeypatch, [ScannedPage(text="watermark", images=[full_page_image()])])
+    for recogniser, issue in [(None, "unavailable"), (_recogniser(""), "no_text")]:
+        result = ParseService().parse_result(path, engine=SimplePDFEngine(recogniser=recogniser))
+        assert result.metadata["ocr_issues"] == {1: issue}
+        assert result.diagnostics.status == "partial"
+        assert result.pages[0].plain_text == "watermark"
+
+
+def test_sequence_warning_preserves_reading_and_ignores_weak_evidence():
+    from langparse.engines.pdf.ocr_tables import _sequence_anomalies
+
+    rows = [[s] for s in ("22", "27", "24", "25", "26", "27")]
+    assert _sequence_anomalies(rows) == [
+        {"row": 2, "column": 1, "observed": "27", "sequence_value": 23}
+    ]
+    assert rows[1] == ["27"]
+    assert not _sequence_anomalies(rows[:4])
+    assert not _sequence_anomalies([["02"], ["04"], ["06"], ["08"], ["10"]])

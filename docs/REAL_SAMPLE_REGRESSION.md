@@ -73,12 +73,14 @@ uv run --no-sync python -m scripts.verify_real_samples init \
 {"kind":"row_role","sheet":"Data","source_range":"A1:E1","expected":"title"}
 {"kind":"pdf_text","page":1,"text":"源页面中已核对的文字"}
 {"kind":"pdf_table","page":1,"minimum":1}
+{"kind":"pdf_cell","page":1,"table":1,"row":3,"column":4,"expected":"600.3686万元"}
 ```
 
 - `header`：预期表头从人工选择的源坐标读取；多层表头按层级列出坐标。当前轻量检查要求
   指定 Sheet/列只有一个匹配逻辑表；同列出现多个表时会失败，需要更细粒度的 quality manifest。
 - `row_role`：按源文件独立标注指定行的角色，例如 title、context、header、data、total。
 - `pdf_text`：使用从页面图像独立确认的文字，忽略空白后进行包含匹配；并非全文 OCR 准确率。
+- `pdf_cell` 按页、表、行、列逐格精确核对字符串，所有序号从 1 开始。空字符串表示实际存在的空格位，缺行、缺列和重复页码均失败。
 - `pdf_table`：指定页面应至少有多少张结构化表格；仅证明表格存在，不代表行列和单元格准确。
 
 这是一组局部验收断言，不替代 `benchmark-workbook-quality` 的完整结构真值和多维质量分数。
@@ -174,3 +176,21 @@ CSV 必须提供且只提供一个 `csv_table` 标注：`row_count` 包含表头
 `analysis-chunks.json.gz`；未启用时保留原 JSON 文件名。结构完整写入产物，HTML 源预览
 最多显示前 200 个非空行，CSV 解析预览最多 20,000 字符。摘要仍是普通 `summary.json`，
 并记录实际导入的包路径和 Python 路径，便于区分源码与安装包验收。
+
+## 2026-12-12 扫描件及大表复验
+
+本机按 `samples/real-regression.local.json` 原标注运行 Simple。Excel 138 项通过，两份 PDF
+共 9 项通过 8 项，合计 146/147，命令返回 1。两处扫描表格均已输出，竣工报告中的“具备竣工条件”
+仍有一个错字。另用 `pdf_cell` 对照原图抽查 16 格，14 格匹配。标准第 5 页的 23 读成了 27，
+竣工报告的“竣工日期”读成了“峻工日期”。此次抽查包含已知错误，不能推算整体准确率。
+单独回放首列序号检查，发现 7 处疑点，包含 23 误读。原始识别值保留。
+
+DeepDoc 用本地权重单独重跑 13 页标准文件，页码从 1 到 13 连续，第 7 页有独立表格，
+未触发文字恢复。该文件原有 4 项标注通过 2 项，首页标准名称和日期仍未命中。第 7 页还存在
+第 45、46 项混行和第 75 项编号漏识别。以上报告在本机 `reports/real-samples/2026-12-12/`。
+
+大表可在 macOS 或 Linux 使用 `python -m scripts.benchmark_large_workbook` 复验。
+脚本依次生成 5 万和 10 万业务行、5 列的合成销售表，在独立进程记录
+`ExcelParser.parse_result` 耗时和进程峰值常驻内存。行角色、值、公式、数字格式、
+行范围和单元格来源逐行校验。生成与校验耗时均不计入解析，不含分块。
+测量时本机同时运行 OCR，单次结果仅用于确认容量与数据完整性。

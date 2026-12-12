@@ -220,7 +220,8 @@ library、批处理服务和 CLI：`retrieval` 是默认 profile，预算为 100
 源坐标的 `records`。同一个已解析结果可通过 `chunk_result()` 重复生成另一套 profile，
 无需重新解析，也不会修改其 structure。精确的单元格/公式分析仍应读取
 `structure.snapshot`，analysis chunks 不能替代事实层。analysis profile 仅支持 OOXML
-workbook 结果；CSV、旧版 `.xls` 和非 workbook 输入继续走兼容路径。
+workbook 结果；CSV、旧版 `.xls` 和非 workbook 输入继续走兼容路径。旧版 `.xls` 通过 pandas 和 xlrd
+读取各工作表的表格数据，缺少完整工作簿事实，结果标记为 `diagnostics.status="partial"`。
 
 ```bash
 langparse parse budget.xlsx --chunk --chunk-profile analysis --format json
@@ -364,6 +365,16 @@ PDFParser(engine="simple", enable_ocr=True, ocr_min_chars=500)
 
 走了兜底的页会在 metadata 里报告 `ocr_applied` 与 `ocr_text_chars`，并汇总进 `ParseMetrics`。未安装 `rapidocr_onnxruntime` 时解析不会失败，只是该页保留原有的文本层。
 
+当扫描页没有原生表格时，Simple 会复用 OCR 坐标与可见表格线恢复连续、列边界一致的区域。
+`page.tables` 中的 `source="ocr_grid"` 表示推断出的表格，`x_edges_px` 和
+`y_edges_px` 记录相对于 `image_size_px` 的边界。跨列标题、签章等未归入表格的文字仍保留在正文。
+`sequence_anomalies` 列出首列连续编号中可疑的跳号和空缺，行列从 1 开始。原识别值保持不变。
+OCR 不可用或没有识别到文字时，`parse_result()` 会标记 `partial`，并在
+`metadata["ocr_issues"]` 记录问题页码。显式关闭 OCR 时保留原有文本层。
+
+DeepDoc 按源页保留跨页表格片段。缺页时会尝试提取原页文字或进行本地 OCR。
+仅恢复文字的结果标记为 `partial`，可通过 `metadata["page_recovery"]` 查看页码、方法和失败原因。
+
 ### 度量解析保真度
 
 质检度量的是结构：页数、有没有表格。它不回答内容是否**正确**。要度量后者，给 benchmark 样本提供参考输出：
@@ -428,6 +439,11 @@ langparse parse mixed_folder/ --batch --output-dir out --metrics
 
 支持的扩展名：`.pdf`、`.docx`、`.doc`、`.xlsx`、`.xlsm`、`.xls`、`.csv`、`.md`、`.txt`。
 批处理的目录展开会全部识别；不支持的文件以退出码 2 和单行错误信息结束。
+
+PDF 出现缺页、重复页码、越界或乱序时，单文件 CLI 返回 2，保留已有输出文件。
+批处理继续处理其他文件，任一文件失败时返回 1，并在 stderr 输出失败原因。
+Python 调用方可以用 `parse_result()` 读取部分结果及 `metadata["page_integrity"]`。
+无法读取源页数时，只能检查已返回的页码，末尾缺页可能无法发现。
 
 单文件解析：
 
@@ -535,7 +551,7 @@ uv sync --all-extras
 uv sync                      # 仅核心（无第三方依赖）
 uv pip install -e ".[pdf]"   # PDF 解析（pdfplumber）
 uv pip install -e ".[docx]"  # Word 解析（python-docx）
-uv pip install -e ".[excel]" # Excel 解析（pandas + openpyxl）
+uv pip install -e ".[excel]" # Excel 解析（pandas + openpyxl + xlrd）
 uv pip install -e ".[model]" # 可选 OpenAI 工作簿消歧
 uv pip install -e ".[ocr]"   # OCR（rapidocr_onnxruntime）
 uv pip install -e ".[mineru]" # MinerU API（本地推理后端需显式选择）

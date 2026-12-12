@@ -297,7 +297,9 @@ formulas and cached values, in `structure.snapshot`. A parsed result can
 generate another profile repeatedly with `chunk_result()` without reparsing or
 mutating its structure. The analysis profile is only available for OOXML
 workbook results: CSV, legacy `.xls`, and non-workbook inputs keep their
-compatibility paths. Use `structure.snapshot` for exact cell or formula
+compatibility paths. Legacy `.xls` files use xlrd through pandas and return
+worksheet tables with `diagnostics.status="partial"` because rich workbook facts
+are unavailable. Use `structure.snapshot` for exact cell or formula
 analysis rather than treating analysis chunks as a replacement for the fact
 layer.
 
@@ -480,6 +482,18 @@ metadata, which surface in `ParseMetrics`. Without `rapidocr_onnxruntime`
 installed the parse still succeeds — the page simply keeps whatever text layer
 it had, rather than failing.
 
+For scans without native tables, Simple reuses OCR boxes and visible rules to
+group adjacent rows with matching column boundaries. Tables with `source="ocr_grid"`
+include `x_edges_px`, `y_edges_px` and `image_size_px`. Unassigned text stays in
+the document. Check `sequence_anomalies` for possible gaps in first-column
+numbering. Positions are one-based and the original readings are preserved.
+If enabled OCR is unavailable or yields no text, `parse_result()` reports
+`partial` and lists affected pages in `metadata["ocr_issues"]`.
+
+DeepDoc keeps table fragments on their source pages. For missing pages it tries
+native text or local OCR. Text-only recovery is marked `partial` and recorded
+in `metadata["page_recovery"]`.
+
 ### Measuring parse fidelity
 
 Quality checks measure structure: page counts, whether any tables were found.
@@ -585,6 +599,12 @@ Supported extensions: `.pdf`, `.docx`, `.doc`, `.xlsx`, `.xlsm`, `.xls`, `.csv`,
 Batch directory expansion picks up all of them; unsupported files exit with
 code 2 and a one-line message.
 
+The CLI exits with code 2 before writing an incomplete PDF export if it detects
+missing, duplicate, out-of-range or out-of-order pages. Batch runs keep successful
+outputs, report failures on stderr and exit with code 1 if any file fails.
+Use `parse_result()` to inspect partial results and `metadata["page_integrity"]`.
+Missing trailing pages cannot be detected without a source page count.
+
 Single-file parsing:
 
 ```bash
@@ -648,7 +668,7 @@ uv sync --all-extras
 uv sync                      # core only (no third-party dependencies)
 uv pip install -e ".[pdf]"   # PDF parsing (pdfplumber)
 uv pip install -e ".[docx]"  # Word parsing (python-docx)
-uv pip install -e ".[excel]" # Excel parsing (pandas + openpyxl)
+uv pip install -e ".[excel]" # Excel parsing (pandas + openpyxl + xlrd)
 uv pip install -e ".[model]" # Optional OpenAI workbook disambiguation
 uv pip install -e ".[ocr]"   # OCR (rapidocr_onnxruntime)
 uv pip install -e ".[mineru]"# MinerU API/orchestrator (local backend is explicit)

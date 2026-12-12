@@ -81,6 +81,36 @@ def test_ooxml_adapter_captures_native_region_anchors(tmp_path):
     ]
 
 
+def test_repeated_styles_are_reused_only_within_their_workbook(tmp_path, monkeypatch):
+    from langparse.workbooks import adapters
+
+    original = adapters._style_fingerprint
+    calls = []
+
+    def record(cell, *, visual_only=False):
+        calls.append(visual_only)
+        return original(cell, visual_only=visual_only)
+
+    monkeypatch.setattr(adapters, "_style_fingerprint", record)
+    adapter = OOXMLWorkbookAdapter()
+    fingerprints = []
+    for color in ("FF0000", "00FF00"):
+        path = tmp_path / f"{color}.xlsx"
+        workbook = Workbook()
+        sheet = workbook.active
+        for row in range(1, 11):
+            sheet.cell(row, 1, row).fill = PatternFill("solid", fgColor=color)
+        workbook.save(path)
+        cells = adapter.snapshot(path).sheets[0].cells
+        styles = {(cell.style_id, cell.visual_style_id) for cell in cells.values()}
+        assert len(styles) == 1
+        fingerprints.append(styles.pop())
+
+    assert calls.count(True) == calls.count(False) == 2
+    assert fingerprints[0][0] != fingerprints[1][0]
+    assert fingerprints[0][1] != fingerprints[1][1]
+
+
 def test_visual_style_fingerprint_ignores_number_format_only_changes(tmp_path):
     path = tmp_path / "number-formats.xlsx"
     workbook = Workbook()
@@ -197,3 +227,41 @@ def test_unusable_sheet_local_defined_name_still_shadows_workbook_definition(tmp
 
     assert snapshot.sheets[0].region_anchors == []
     assert snapshot.metadata["warnings"] == ["defined_name_anchor_unsupported"]
+
+
+def test_sparse_formula_cache_keeps_zero_boolean_and_missing_values(tmp_path):
+    from xml.etree import ElementTree as ET
+    from zipfile import ZipFile
+
+    source, path = tmp_path / "source.xlsx", tmp_path / "cached.xlsx"
+    book = Workbook()
+    sheet = book.active
+    sheet["C3"] = "=1-1"
+    sheet["E3"] = "=1>2"
+    sheet["D10"] = "=3+4"
+    sheet["C14"] = "=1+2"
+    book.save(source)
+
+    # openpyxl writes empty caches. Simulate a producer with stale dimension
+    # metadata and only some cached results, including falsey values.
+    with ZipFile(source) as original, ZipFile(path, "w") as modified:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                xml = ET.fromstring(data)
+                xml.find("{*}dimension").set("ref", "A1:A1")
+                cells = {cell.get("r"): cell for cell in xml.iterfind(".//{*}c")}
+                cells["E3"].set("t", "b")
+                for address, value in (("C3", "0"), ("E3", "0"), ("D10", "7")):
+                    cells[address].find("{*}v").text = value
+                data = ET.tostring(xml)
+            modified.writestr(name, data)
+
+    result = OOXMLWorkbookAdapter().snapshot(path).sheets[0]
+    assert result.used_range == "C3:E14"
+    assert list(result.cells) == ["C3", "E3", "D10", "C14"]
+    assert result.cells["C3"].display_value == "0"
+    assert result.cells["E3"].cached_value is False
+    assert result.cells["D10"].cached_value == 7
+    assert result.cells["C14"].cached_value is None
+    assert result.cells["C14"].display_value == "=1+2"

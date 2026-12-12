@@ -56,8 +56,8 @@ class OOXMLWorkbookAdapter:
                 value_book = load_workbook(
                     value_stream,
                     data_only=True,
-                    keep_vba=keep_vba,
-                    read_only=False,
+                    keep_vba=False,
+                    read_only=True,
                 )
             read_warnings = list(dict.fromkeys(str(item.message) for item in emitted))
             warnings.extend(read_warnings)
@@ -167,46 +167,71 @@ class OOXMLWorkbookAdapter:
             if dimension.width is not None
         }
 
-        cells: dict[str, CellSnapshot] = {}
-        for row in formula_sheet.iter_rows():
-            for cell in row:
-                if isinstance(cell, MergedCell) or not _should_capture(cell):
-                    continue
-                cached_cell = value_sheet[cell.coordinate]
-                formula = cell.value if cell.data_type == "f" else None
-                cached_value = cached_cell.value if formula is not None else cell.value
-                cells[cell.coordinate] = CellSnapshot(
-                    coordinate=cell.coordinate,
-                    raw_value=cell.value,
-                    display_value=_display_value(
-                        cached_value if cached_value is not None else cell.value
-                    ),
-                    formula=formula,
-                    cached_value=cached_value,
-                    data_type=str(cell.data_type or ""),
-                    number_format=cell.number_format or "General",
-                    style_id=_style_fingerprint(cell),
-                    visual_style_id=_style_fingerprint(cell, visual_only=True),
-                    hyperlink=_hyperlink_value(cell.hyperlink),
-                    comment=cell.comment.text if cell.comment is not None else None,
-                    hidden=cell.row in hidden_rows or cell.column_letter in hidden_columns,
-                )
+        # Openpyxl style IDs are local to a workbook. Keep the cache scoped
+        # to this sheet so unrelated workbooks cannot share fingerprints.
+        styles: dict[int, tuple[str, str]] = {}
+
+        def fingerprints(cell: Any) -> tuple[str, str]:
+            style = cell.style_id
+            if style not in styles:
+                styles[style] = _style_fingerprint(cell), _style_fingerprint(cell, visual_only=True)
+            return styles[style]
+
+        # Normal-mode openpyxl iter_rows() creates a Cell for every empty position
+        # up to max_row * max_column. Only visit materialized worksheet cells.
+        stored = getattr(formula_sheet, "_cells", None)
+        if stored is None:
+            stored = {(c.row, c.column): c for row in formula_sheet.iter_rows() for c in row}
+        captured: dict[tuple[int, int], CellSnapshot] = {}
+        hidden_row_set = set(hidden_rows)
+        hidden_column_set = set(hidden_columns)
+        formulas = []
+        for position, cell in stored.items():
+            if isinstance(cell, MergedCell) or not _should_capture(cell):
+                continue
+            coordinate = cell.coordinate
+            formula = cell.value if cell.data_type == "f" else None
+            cached_value = None if formula is not None else cell.value
+            style_id, visual_style_id = fingerprints(cell)
+            captured[position] = CellSnapshot(
+                coordinate=coordinate,
+                raw_value=cell.value,
+                display_value=_display_value(
+                    cached_value if cached_value is not None else cell.value
+                ),
+                formula=formula,
+                cached_value=cached_value,
+                data_type=str(cell.data_type or ""),
+                number_format=cell.number_format or "General",
+                style_id=style_id,
+                visual_style_id=visual_style_id,
+                hyperlink=_hyperlink_value(cell.hyperlink),
+                comment=cell.comment.text if cell.comment is not None else None,
+                hidden=cell.row in hidden_row_set or cell.column_letter in hidden_column_set,
+            )
+
+            if formula is not None:
+                formulas.append(position)
+
+        if formulas:
+            _apply_formula_cache(value_sheet, formulas, captured)
 
         merged_ranges = sorted(str(cell_range) for cell_range in formula_sheet.merged_cells.ranges)
         for merged_range in formula_sheet.merged_cells.ranges:
             min_col, min_row, max_col, max_row = range_boundaries(str(merged_range))
             anchor = f"{get_column_letter(min_col)}{min_row}"
             anchor_cell = formula_sheet[anchor]
-            anchor_snapshot = cells.setdefault(
-                anchor,
+            style_id, visual_style_id = fingerprints(anchor_cell)
+            anchor_snapshot = captured.setdefault(
+                (min_row, min_col),
                 CellSnapshot(
                     coordinate=anchor,
                     raw_value=anchor_cell.value,
                     display_value=_display_value(anchor_cell.value),
                     data_type=str(anchor_cell.data_type or ""),
                     number_format=anchor_cell.number_format or "General",
-                    style_id=_style_fingerprint(anchor_cell),
-                    visual_style_id=_style_fingerprint(anchor_cell, visual_only=True),
+                    style_id=style_id,
+                    visual_style_id=visual_style_id,
                 ),
             )
             anchor_snapshot.rowspan = max_row - min_row + 1
@@ -216,8 +241,8 @@ class OOXMLWorkbookAdapter:
                     coordinate = f"{get_column_letter(column_index)}{row_index}"
                     if coordinate == anchor:
                         continue
-                    cells.setdefault(
-                        coordinate,
+                    captured.setdefault(
+                        (row_index, column_index),
                         CellSnapshot(coordinate=coordinate, merge_anchor=anchor),
                     ).merge_anchor = anchor
 
@@ -251,14 +276,14 @@ class OOXMLWorkbookAdapter:
             name=formula_sheet.title,
             index=index,
             visibility=formula_sheet.sheet_state,
-            used_range=_used_range(cells, region_anchors),
+            used_range=_used_range(captured, region_anchors),
             print_area=_print_areas(formula_sheet.print_area),
             row_heights=row_heights,
             column_widths=column_widths,
             hidden_rows=hidden_rows,
             hidden_columns=hidden_columns,
             merged_ranges=merged_ranges,
-            cells=dict(sorted(cells.items(), key=lambda item: _coordinate_sort_key(item[0]))),
+            cells={captured[k].coordinate: captured[k] for k in sorted(captured)},
             objects=objects,
             region_anchors=region_anchors,
         )
@@ -320,13 +345,11 @@ def _normalize_anchor_range(value: str) -> str:
 
 
 def _should_capture(cell: Any) -> bool:
-    return any(
-        (
-            cell.value is not None,
-            cell.has_style,
-            cell.comment is not None,
-            cell.hyperlink is not None,
-        )
+    return (
+        cell.value is not None
+        or cell.has_style
+        or cell.comment is not None
+        or cell.hyperlink is not None
     )
 
 
@@ -401,43 +424,51 @@ def _style_fingerprint(cell: Any, *, visual_only: bool = False) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
-def _coordinate_sort_key(coordinate: str) -> tuple[int, int]:
-    match = re.fullmatch(r"([A-Z]+)([0-9]+)", coordinate)
-    if match is None:
-        return (0, 0)
-    column = 0
-    for character in match.group(1):
-        column = column * 26 + ord(character) - ord("A") + 1
-    return (int(match.group(2)), column)
+def _apply_formula_cache(value_sheet, formulas, captured):
+    """Stream cached results once, with bounds taken from actual formula cells.
+
+    Some producers write incorrect worksheet dimensions. Supplying explicit
+    limits also avoids padding all rows to the width of a distant styled cell.
+    """
+    formulas.sort()
+    first_col = min(c for _, c in formulas)
+    last_col = max(c for _, c in formulas)
+    rows = value_sheet.iter_rows(
+        min_row=1, max_row=formulas[-1][0], min_col=first_col, max_col=last_col, values_only=True
+    )
+    index = 0
+    for row_number, values in enumerate(rows, 1):
+        while index < len(formulas) and formulas[index][0] == row_number:
+            position = formulas[index]
+            cached = values[position[1] - first_col]
+            if cached is not None:
+                cell = captured[position]
+                cell.cached_value = cached
+                cell.display_value = _display_value(cached)
+            index += 1
 
 
 def _used_range(
-    cells: dict[str, CellSnapshot],
+    cells: dict[tuple[int, int], CellSnapshot],
     region_anchors: list[RegionAnchor],
 ) -> str | None:
-    table_ranges = [
-        range_boundaries(anchor.source_ref.range)
-        for anchor in region_anchors
-        if anchor.kind == "excel_table"
-    ]
-    if not cells and not table_ranges:
+    left, top, right, bottom = 16384, 1048576, 0, 0
+    for row, column in cells:
+        if column < left:
+            left = column
+        if column > right:
+            right = column
+        if row < top:
+            top = row
+        if row > bottom:
+            bottom = row
+    for anchor in region_anchors:
+        if anchor.kind == "excel_table":
+            a, b, c, d = range_boundaries(anchor.source_ref.range)
+            left, top, right, bottom = min(left, a), min(top, b), max(right, c), max(bottom, d)
+    if not right:
         return None
-    coordinates = [_coordinate_sort_key(coordinate) for coordinate in cells]
-    rows = [
-        *[row for row, _ in coordinates],
-        *[row for _, min_row, _, max_row in table_ranges for row in (min_row, max_row)],
-    ]
-    columns = [
-        *[column for _, column in coordinates],
-        *[
-            column
-            for min_column, _, max_column, _ in table_ranges
-            for column in (min_column, max_column)
-        ],
-    ]
-    return (
-        f"{get_column_letter(min(columns))}{min(rows)}:{get_column_letter(max(columns))}{max(rows)}"
-    )
+    return f"{get_column_letter(left)}{top}:{get_column_letter(right)}{bottom}"
 
 
 def _print_areas(print_area: Any) -> list[str]:

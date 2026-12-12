@@ -142,10 +142,7 @@ class ExcelParser(BaseParser):
         try:
             from langparse.workbooks.adapters import OOXMLWorkbookAdapter
             from langparse.workbooks.assembly import assemble_baseline, assemble_workbook
-            from langparse.workbooks.rendering import (
-                compatibility_pages,
-                render_workbook_markdown,
-            )
+            from langparse.workbooks.rendering import compatibility_pages
         except ImportError:
             raise ImportError(
                 "openpyxl is required for OOXML workbooks. "
@@ -173,7 +170,7 @@ class ExcelParser(BaseParser):
         attach_objects(snapshot, structure, diagnostics)
         reporter.emit("rendering")
         pages = compatibility_pages(snapshot, structure)
-        markdown = render_workbook_markdown(snapshot, structure)
+        markdown = "\n\n".join(page.markdown_content for page in pages)
         return ParsedDocumentResult(
             source=str(path),
             filename=path.name,

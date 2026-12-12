@@ -185,7 +185,8 @@ def _assemble_deterministic(
 ) -> tuple[WorkbookIR, ParseDiagnostics]:
     """Preserve the pre-model semantic assembly path byte-for-byte in behavior."""
 
-    workbook_ir, diagnostics = assemble_baseline(snapshot)
+    workbook_ir = _initialize_workbook(snapshot)
+    diagnostics = _initial_diagnostics(snapshot, workbook_ir)
     block_counts: Counter[str] = Counter()
     ambiguous_regions = []
     region_diagnostics = []
@@ -559,19 +560,14 @@ def _workbook_from_materialized(
     *,
     rollback_selected: bool,
 ) -> WorkbookIR:
-    workbook_ir, _ = assemble_baseline(snapshot)
-    blocks_by_sheet: dict[int, list[WorkbookBlock]] = {
-        index: [] for index in range(len(snapshot.sheets))
-    }
+    workbook_ir = _initialize_workbook(snapshot)
     for region in materialized:
         block = (
             region.deterministic_block
             if rollback_selected and region.selection_attempted
             else region.block
         )
-        blocks_by_sheet[region.draft.sheet_index].append(deepcopy(block))
-    for sheet_index, sheet_ir in enumerate(workbook_ir.sheets):
-        sheet_ir.blocks = blocks_by_sheet[sheet_index]
+        workbook_ir.sheets[region.draft.sheet_index].blocks.append(deepcopy(block))
     return workbook_ir
 
 
@@ -579,8 +575,7 @@ def _finalize_workbook(
     snapshot: WorkbookSnapshot,
     workbook_ir: WorkbookIR,
 ) -> tuple[ParseDiagnostics, tuple[str, ...]]:
-    baseline, diagnostics = assemble_baseline(snapshot)
-    workbook_ir.lineage = baseline.lineage
+    diagnostics = _initial_diagnostics(snapshot, workbook_ir)
     block_counts: Counter[str] = Counter()
     ambiguous_regions = []
     region_diagnostics = []
@@ -870,40 +865,77 @@ def _valid_source_ref(ref: SourceRef, sheet_bounds) -> bool:
 
 
 def _update_coverage(snapshot, workbook_ir, diagnostics):
-    source_refs = {
-        f"{sheet.name}!{coordinate}"
-        for sheet in snapshot.sheets
-        for coordinate, cell in sheet.cells.items()
-        if _is_assignable_cell(cell)
-    }
-    assigned_refs = {
-        f"{sheet_ir.name}!{coordinate}"
-        for sheet_ir in workbook_ir.sheets
-        for block in sheet_ir.blocks
-        for coordinate in block.cell_refs
-    }
-    diagnostics.coverage_ratio = (
-        len(source_refs & assigned_refs) / len(source_refs) if source_refs else 1.0
-    )
-    diagnostics.reconstruction_passed = source_refs == assigned_refs
+    # Coordinates are already unique within a Sheet. Reuse the existing strings
+    # and hold only one Sheet's assigned coordinates at a time.
+    blocks_by_sheet: dict[str, list[WorkbookBlock]] = {}
+    for sheet_ir in workbook_ir.sheets:
+        blocks_by_sheet.setdefault(sheet_ir.name, []).extend(sheet_ir.blocks)
+    expected = matched = assigned = 0
+    for sheet in snapshot.sheets:
+        refs = set()
+        for block in blocks_by_sheet.pop(sheet.name, []):
+            refs.update(block.cell_refs)
+        assigned += len(refs)
+        for coordinate, cell in sheet.cells.items():
+            if _is_assignable_cell(cell):
+                expected += 1
+                matched += coordinate in refs
+    extra_refs = any(block.cell_refs for blocks in blocks_by_sheet.values() for block in blocks)
+    diagnostics.coverage_ratio = matched / expected if expected else 1.0
+    diagnostics.reconstruction_passed = matched == expected == assigned and not extra_refs
     if not diagnostics.reconstruction_passed:
         diagnostics.status = "partial"
+
+
+def _initialize_workbook(snapshot: WorkbookSnapshot) -> WorkbookIR:
+    """Share sheet metadata and lineage without constructing throwaway raw grids."""
+    from langparse.workbooks.lineage import build_lineage
+
+    sheet_irs = [
+        SheetIR(
+            sheet_id=stable_id("sheet", snapshot.source, str(sheet.index), sheet.name),
+            name=sheet.name,
+            index=sheet.index,
+            visibility=sheet.visibility,
+            metadata={
+                "used_range": sheet.used_range,
+                "print_area": sheet.print_area,
+                "merged_ranges": sheet.merged_ranges,
+                "object_count": len(sheet.objects),
+            },
+        )
+        for sheet in snapshot.sheets
+    ]
+    return WorkbookIR(
+        kind="workbook",
+        workbook_id=stable_id("workbook", snapshot.source, snapshot.filename),
+        source=snapshot.source,
+        sheets=sheet_irs,
+        filename=snapshot.filename,
+        snapshot=snapshot,
+        metadata={"snapshot": snapshot.metadata},
+        lineage=build_lineage(snapshot),
+    )
+
+
+def _initial_diagnostics(snapshot: WorkbookSnapshot, workbook_ir: WorkbookIR) -> ParseDiagnostics:
+    return ParseDiagnostics(
+        unsupported_features=list(snapshot.metadata.get("unsupported_features", [])),
+        warnings=list(snapshot.metadata.get("warnings", [])),
+        reference_diagnostics=[asdict(item) for item in workbook_ir.lineage.diagnostics],
+    )
 
 
 def assemble_baseline(snapshot: WorkbookSnapshot) -> tuple[WorkbookIR, ParseDiagnostics]:
     """Create a lossless raw-grid IR before any semantic table interpretation."""
 
-    sheet_irs: list[SheetIR] = []
-    source_cell_keys: set[str] = set()
-    assigned_cell_keys: set[str] = set()
-    block_counts: Counter[str] = Counter()
-
-    for sheet in snapshot.sheets:
+    workbook_ir = _initialize_workbook(snapshot)
+    diagnostics = _initial_diagnostics(snapshot, workbook_ir)
+    for sheet, sheet_ir in zip(snapshot.sheets, workbook_ir.sheets, strict=True):
         cell_refs = sorted(
             (coordinate for coordinate, cell in sheet.cells.items() if _is_assignable_cell(cell)),
             key=coordinate_to_tuple,
         )
-        blocks: list[WorkbookBlock] = []
         if cell_refs:
             source_range = sheet.used_range or _range_for_coordinates(cell_refs)
             source_ref = SourceRef(sheet_name=sheet.name, range=source_range)
@@ -914,61 +946,11 @@ def assemble_baseline(snapshot: WorkbookSnapshot) -> tuple[WorkbookIR, ParseDiag
                 cell_refs=cell_refs,
                 metadata={"view": "raw_grid", "cell_count": len(cell_refs)},
             )
-            blocks.append(block)
-            block_counts[block.kind] += 1
-
-        sheet_irs.append(
-            SheetIR(
-                sheet_id=stable_id("sheet", snapshot.source, str(sheet.index), sheet.name),
-                name=sheet.name,
-                index=sheet.index,
-                blocks=blocks,
-                visibility=sheet.visibility,
-                metadata={
-                    "used_range": sheet.used_range,
-                    "print_area": sheet.print_area,
-                    "merged_ranges": sheet.merged_ranges,
-                    "object_count": len(sheet.objects),
-                },
-            )
-        )
-
-        qualified_refs = {f"{sheet.name}!{coordinate}" for coordinate in cell_refs}
-        source_cell_keys.update(qualified_refs)
-        assigned_cell_keys.update(qualified_refs if blocks else set())
-
-    reconstruction_passed = assigned_cell_keys == source_cell_keys
-    coverage_ratio = (
-        len(assigned_cell_keys & source_cell_keys) / len(source_cell_keys)
-        if source_cell_keys
-        else 1.0
-    )
-    warnings = list(snapshot.metadata.get("warnings", []))
-    if not reconstruction_passed:
-        missing = sorted(source_cell_keys - assigned_cell_keys)
-        warnings.append(f"Workbook IR omitted {len(missing)} source cells: {missing[:10]}")
-
-    diagnostics = ParseDiagnostics(
-        status="success" if reconstruction_passed and coverage_ratio == 1.0 else "partial",
-        coverage_ratio=coverage_ratio,
-        reconstruction_passed=reconstruction_passed,
-        block_count_by_kind=dict(sorted(block_counts.items())),
-        unsupported_features=list(snapshot.metadata.get("unsupported_features", [])),
-        warnings=warnings,
-    )
-    workbook_ir = WorkbookIR(
-        kind="workbook",
-        workbook_id=stable_id("workbook", snapshot.source, snapshot.filename),
-        source=snapshot.source,
-        sheets=sheet_irs,
-        filename=snapshot.filename,
-        snapshot=snapshot,
-        metadata={"snapshot": snapshot.metadata},
-    )
-    from langparse.workbooks.lineage import build_lineage
-
-    workbook_ir.lineage = build_lineage(snapshot)
-    diagnostics.reference_diagnostics = [asdict(item) for item in workbook_ir.lineage.diagnostics]
+            sheet_ir.blocks.append(block)
+    # Each raw block owns exactly the list of all assignable cells in its sheet.
+    block_count = sum(len(sheet.blocks) for sheet in workbook_ir.sheets)
+    if block_count:
+        diagnostics.block_count_by_kind = {"unclassified": block_count}
     return workbook_ir, diagnostics
 
 

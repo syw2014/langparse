@@ -1,7 +1,10 @@
 """Independent range-level dependency graph with bounded, non-expanding queries."""
 
 import re
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from dataclasses import dataclass, field
+from operator import itemgetter
 
 from langparse.workbooks.reference_types import DependencyEdge, ReferenceDiagnostic
 from langparse.workbooks.types import SourceRef, WorkbookSnapshot
@@ -49,6 +52,41 @@ class WorkbookLineage:
         return [edge for edge in self.edges if edge.target and overlaps(edge.target, source)]
 
 
+class _FormulaIndex:
+    """Search formula cells inside a target range without enumerating blank cells."""
+
+    def __init__(self, nodes: dict[str, SourceRef]):
+        self.rows = defaultdict(list)
+        self.columns = defaultdict(list)
+        for order, (key, ref) in enumerate(nodes.items()):
+            sheet = ref.sheet_name.casefold()
+            column, row, _, _ = _bounds(ref.range)
+            point = (row, column, order, key)
+            self.rows[sheet].append(point)
+            self.columns[sheet].append(point)
+        for sheet, rows in self.rows.items():
+            rows.sort(key=itemgetter(0))
+            self.columns[sheet].sort(key=itemgetter(1))
+
+    def matches(self, target: SourceRef) -> list[str]:
+        sheet = target.sheet_name.casefold()
+        if sheet not in self.rows:
+            return []
+        left, top, right, bottom = _bounds(target.range)
+        rows, columns = self.rows[sheet], self.columns[sheet]
+        r0 = bisect_left(rows, top, key=itemgetter(0))
+        r1 = bisect_right(rows, bottom, key=itemgetter(0))
+        c0 = bisect_left(columns, left, key=itemgetter(1))
+        c1 = bisect_right(columns, right, key=itemgetter(1))
+        # Scan the smaller interval and restore node order for stable DFS diagnostics.
+        candidates = rows[r0:r1] if r1 - r0 <= c1 - c0 else columns[c0:c1]
+        matches = [
+            point for point in candidates if top <= point[0] <= bottom and left <= point[1] <= right
+        ]
+        matches.sort(key=itemgetter(2))
+        return [point[3] for point in matches]
+
+
 def build_lineage(snapshot: WorkbookSnapshot) -> WorkbookLineage:
     facts = snapshot.reference_facts
     result = WorkbookLineage(diagnostics=list(facts.diagnostics))
@@ -74,6 +112,7 @@ def build_lineage(snapshot: WorkbookSnapshot) -> WorkbookLineage:
         (ref.sheet_name.casefold(), ref.range.replace("$", "").upper()): key
         for key, ref in nodes.items()
     }
+    index = None
     for edge in result.edges:
         if edge.target:
             target_range = edge.target.range.replace("$", "").upper()
@@ -82,9 +121,9 @@ def build_lineage(snapshot: WorkbookSnapshot) -> WorkbookLineage:
                 if key is not None:
                     adjacency[edge.dependent.key].append(key)
             else:
-                adjacency[edge.dependent.key].extend(
-                    key for key, ref in nodes.items() if overlaps(edge.target, ref)
-                )
+                if index is None:
+                    index = _FormulaIndex(nodes)
+                adjacency[edge.dependent.key].extend(index.matches(edge.target))
     visited, active, reported = set(), set(), set()
     for start in nodes:
         if start in visited:

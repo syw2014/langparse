@@ -18,6 +18,30 @@ from langparse.workbooks.types import SourceRef, WorkbookSnapshot
 _A1 = re.compile(r"\$?[A-Za-z]{1,3}\$?[1-9][0-9]*(?::\$?[A-Za-z]{1,3}\$?[1-9][0-9]*)?$")
 
 
+def _literal_indirect(args):
+    """Recognize only INDIRECT("A1") and explicit A1 mode, never evaluate expressions."""
+    if len(args) < 2 or args[0].type != "OPERAND" or args[0].subtype != "TEXT":
+        return None
+    if args[1].type == "FUNC" and args[1].subtype == "CLOSE":
+        consumed = 2
+    elif (
+        len(args) == 4
+        and args[1].subtype == "ARG"
+        and args[2].type == "OPERAND"
+        and args[2].value.upper() in {"TRUE", "1"}
+        and args[3].type == "FUNC"
+        and args[3].subtype == "CLOSE"
+    ):
+        consumed = 4
+    else:
+        return None
+    text = args[0].value[1:-1].replace('""', '"')
+    # Keep names, structured references and R1C1 out of this literal-only path.
+    if not _A1.fullmatch(text.rsplit("!", 1)[-1]):
+        return None
+    return text, consumed
+
+
 def extract_reference_facts(snapshot: WorkbookSnapshot) -> None:
     facts = snapshot.reference_facts
     facts.formulas.clear()
@@ -38,25 +62,42 @@ def extract_reference_facts(snapshot: WorkbookSnapshot) -> None:
             fact = FormulaFact(source, cell.formula)
             facts.formulas.append(fact)
             try:
-                tokens = Tokenizer(cell.formula).items
+                tokens = [t for t in Tokenizer(cell.formula).items if t.type != "WHITE-SPACE"]
             except (TokenizerError, IndexError, ValueError):
                 facts.diagnostics.append(
                     ReferenceDiagnostic("unsupported_formula", cell.formula, [source])
                 )
                 continue
-            for token in tokens:
+            skip_until = 0
+            for index, token in enumerate(tokens):
+                if index < skip_until:
+                    continue
                 if token.type == "FUNC" and token.subtype == "OPEN":
-                    if token.value[:-1].upper().removeprefix("_XLFN.") in {"INDIRECT", "OFFSET"}:
+                    name = token.value[:-1].upper().removeprefix("_XLFN.")
+                    if name not in {"INDIRECT", "OFFSET"}:
+                        continue
+                    literal = (
+                        _literal_indirect(tokens[index + 1 : index + 5])
+                        if name == "INDIRECT"
+                        else None
+                    )
+                    if literal is None:
                         facts.diagnostics.append(
                             ReferenceDiagnostic("dynamic_reference", token.value[:-1], [source])
                         )
-                if token.type == "OPERAND" and token.subtype == "ERROR":
+                        continue
+                    text, consumed = literal
+                    skip_until = index + 1 + consumed
+                elif token.type == "OPERAND" and token.subtype == "RANGE":
+                    text = token.value
+                elif token.type == "OPERAND" and token.subtype == "ERROR":
                     facts.diagnostics.append(
                         ReferenceDiagnostic("invalid_reference", token.value, [source])
                     )
-                if token.type != "OPERAND" or token.subtype != "RANGE":
                     continue
-                ref = _resolve(token.value, source, snapshot, set())
+                else:
+                    continue
+                ref = _resolve(text, source, snapshot, set())
                 fact.references.append(ref)
                 if ref.external_workbook:
                     facts.external_references.append(

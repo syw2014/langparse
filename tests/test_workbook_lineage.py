@@ -36,8 +36,46 @@ def test_reference_facts_and_lineage(tmp_path):
     assert all(edge.source_refs and edge.status == "resolved" for edge in deps)
     assert lineage.dependents_of(SourceRef("Data", "A2"))
     assert lineage.dependencies_of(SourceRef("Other Sheet", "A1"))[0].target.key == "Data!B3"
+    edge = lineage.dependencies_of(SourceRef("Other Sheet", "B1"))[0]
+    assert edge.source_refs == [SourceRef("Other Sheet", "B1"), SourceRef("Data", "A2")]
     codes = {item.code for item in lineage.diagnostics}
-    assert {"dynamic_reference", "unresolved_reference", "circular_reference"} <= codes
+    assert "dynamic_reference" not in codes
+    assert {"unresolved_reference", "circular_reference"} <= codes
+
+
+def test_indirect_literal_ranges_and_dynamic_arguments(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    book.create_sheet("O'Brien Sales")
+    sheet["B1"] = """=SUM(INDIRECT( "'O''Brien Sales'!$A$2:B4" , TRUE ))+INDIRECT("C1",1)"""
+    sheet["B2"] = '=INDIRECT("A"&C2)'
+    sheet["B3"] = '=INDIRECT("R1C1",FALSE)'
+    sheet["B4"] = '=INDIRECT("A1",C4)'
+    sheet["B5"] = '=INDIRECT("Missing!A1")'
+    sheet["B6"] = '=INDIRECT("B6")'
+    sheet["B7"] = """=INDIRECT("'[book.xlsx]Sales'!A1")"""
+    sheet["B8"] = '=INDIRECT("XFE1")'
+    path = tmp_path / "indirect.xlsx"
+    book.save(path)
+    snapshot = OOXMLWorkbookAdapter().snapshot(path)
+    lineage = build_lineage(snapshot)
+    edges = lineage.dependencies_of(SourceRef("Sheet", "B1"))
+    assert [(e.reference, e.target) for e in edges] == [
+        ("'O''Brien Sales'!$A$2:B4", SourceRef("O'Brien Sales", "A2:B4")),
+        ("C1", SourceRef("Sheet", "C1")),
+    ]
+    assert lineage.dependents_of(SourceRef("O'Brien Sales", "B3")) == [edges[0]]
+    dynamic = lineage.dependencies_of(SourceRef("Sheet", "B2:B4"))
+    assert [e.target.range for e in dynamic] == ["C2", "C4"]
+    assert snapshot.reference_facts.external_references[0].workbook == "book.xlsx"
+    assert {(d.code, d.source_refs[0].range) for d in lineage.diagnostics} == {
+        ("dynamic_reference", "B2"),
+        ("dynamic_reference", "B3"),
+        ("dynamic_reference", "B4"),
+        ("unresolved_reference", "B5"),
+        ("circular_reference", "B6"),
+        ("unsupported_reference", "B8"),
+    }
 
 
 def test_local_names_structured_rows_and_explicit_degradation(tmp_path):
@@ -139,3 +177,39 @@ def test_single_cell_lineage_avoids_formula_cross_product(tmp_path, monkeypatch)
     assert len(lineage.edges) == 32
     assert any(d.code == "circular_reference" for d in lineage.diagnostics)
     assert not calls
+
+
+def test_range_lineage_indexes_formula_cells_and_preserves_cycle_order(tmp_path, monkeypatch):
+    import langparse.workbooks.lineage as module
+
+    book = Workbook()
+    data = book.active
+    data.title = "Data"
+    for row in range(1, 61):
+        data.cell(row, 3, f"=SUM(A{row}:B{row})")
+    other = book.create_sheet("Other")
+    # The target contains two return paths. Their discovery order must stay
+    # row-major even when the column index is the smaller candidate set.
+    data["D1"] = "=SUM(other!A1:B100)"
+    other["B1"] = "=Data!D1"
+    other["A2"] = "=SUM(Data!D1:D1048576)"
+    other["C3"] = "=Data!D1"
+    path = tmp_path / "ranges.xlsx"
+    book.save(path)
+    snapshot = OOXMLWorkbookAdapter().snapshot(path)
+    original = module._bounds
+    calls = 0
+
+    def count_bounds(value):
+        nonlocal calls
+        calls += 1
+        return original(value)
+
+    monkeypatch.setattr(module, "_bounds", count_bounds)
+    lineage = module.build_lineage(snapshot)
+    assert len(lineage.edges) == 64
+    assert calls <= 3 * len(lineage.edges)
+    assert [d.message for d in lineage.diagnostics if d.code == "circular_reference"] == [
+        "Data!D1 -> Other!B1 -> Data!D1",
+        "Data!D1 -> Other!A2 -> Data!D1",
+    ]

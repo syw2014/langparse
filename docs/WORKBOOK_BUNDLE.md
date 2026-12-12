@@ -22,6 +22,7 @@ print(bundle.diagnostics)
 - `facts` 保留 Sheet、对象和引用事实；完整单元格默认省略，数量与省略策略明确记录。
 - `structures` 提供统一 Block，逻辑表有列、行角色、源范围、总行数和省略行数。
 - `relations` 提供直接公式依赖和跨 Sheet 续接。动态/不支持/外部引用保留状态；不计算公式或访问外部文件。
+- `INDIRECT("Data!A1:B2")` 等字面量地址可追溯到源范围。支持省略第二参数或使用 `TRUE`、`1` 的 A1 模式。拼接、变量、R1C1 模式和 `OFFSET` 保留动态诊断。
 - 默认每个逻辑表/矩阵最多导出 200 行；标题与表头也计入逻辑表行数。原解析结果仍保留完整数据。
 - `WorkbookBundle.from_result(parsed, include_cells=True, max_rows=None)` 导出完整单元格与结构行。媒体与源文件二进制始终省略。
 - 在原解析结果构造的 Bundle 上，`cells()` 按需查询完整快照；加载已省略单元格的 JSON 后查询会明确报错。`tables()` 返回该 Bundle 导出的行预览，应检查 `omitted_rows`。

@@ -15,6 +15,11 @@ from langparse.core.rendering import document_from_result
 from langparse.engines.pdf.deepdoc_engine import DeepDocEngine
 from langparse.engines.pdf.mineru import MinerUEngine
 from langparse.engines.pdf.other import PaddleOCRVLEngine
+from langparse.engines.pdf.page_integrity import (
+    check_pdf_pages,
+    require_complete_pages,
+    source_page_count,
+)
 from langparse.engines.pdf.simple import SimplePDFEngine
 from langparse.engines.pdf.vision_llm import VisionLLMEngine
 from langparse.parsers.registry import (
@@ -140,6 +145,7 @@ class ParseService:
             workbook_disambiguation=workbook_disambiguation,
             **kwargs,
         )
+        require_complete_pages(parsed)
         return self.render_output(parsed, fmt, chunks=parsed.chunks if chunk else None)
 
     def parse_batch_outputs(
@@ -430,13 +436,16 @@ class ParseService:
                 raise TypeError(
                     f"{type(active_engine).__name__}.process_document must return ParsedDocumentResult"
                 )
+            # Built-in document engines also validate direct process_document calls.
+            if type(active_engine) not in (DeepDocEngine, MinerUEngine):
+                check_pdf_pages(parsed, source_page_count(file_path))
             return parsed
 
         pages = []
         for page in active_engine.process(file_path, **kwargs):
             pages.append(self._to_parsed_page_result(page))
 
-        return ParsedDocumentResult(
+        parsed = ParsedDocumentResult(
             source=str(file_path),
             filename=file_path.name,
             engine=engine_name,
@@ -444,6 +453,26 @@ class ParseService:
             markdown_content="\n".join(page.markdown_content for page in pages),
             metadata=self._document_metadata_from_pages(pages),
         )
+        unread = {
+            page.page_number: page.metadata["ocr_issue"]
+            for page in pages
+            if page.metadata.get("ocr_issue")
+        }
+        if unread:
+            parsed.metadata["ocr_issues"] = unread
+            parsed.diagnostics = ParseDiagnostics(
+                status="partial",
+                reconstruction_passed=False,
+                warnings=[
+                    f"Scan text unavailable on pages {sorted(unread)}. Original text layer retained."
+                ],
+            )
+        # SimplePDFEngine emits exactly one result per enumerated source page.
+        count = (
+            len(pages) if type(active_engine) is SimplePDFEngine else source_page_count(file_path)
+        )
+        check_pdf_pages(parsed, count)
+        return parsed
 
     def _document_metadata_from_pages(self, pages: list[ParsedPageResult]) -> dict:
         """Roll per-page engine signals up to the document, where metrics read them."""

@@ -47,7 +47,7 @@ def _default_pdfplumber(monkeypatch):
     tests that don't care about OCR classification aren't broken by the
     placeholder `%PDF-1.4` bytes they write as a fake PDF file. Tests that do
     care call _patch_pdfplumber again themselves to override this."""
-    _patch_pdfplumber(monkeypatch, [_FakePdfplumberPage() for _ in range(10)])
+    _patch_pdfplumber(monkeypatch, [_FakePdfplumberPage()])
 
 
 class _FakeParser:
@@ -243,7 +243,8 @@ def test_process_document_survives_ocr_classification_failure(tmp_path, monkeypa
     assert "boom: malformed or encrypted PDF" in caplog.text
 
 
-def test_process_document_joins_page_markdown(tmp_path):
+def test_process_document_joins_page_markdown(tmp_path, monkeypatch):
+    _patch_pdfplumber(monkeypatch, [_FakePdfplumberPage(), _FakePdfplumberPage()])
     pdf_path = tmp_path / "sample.pdf"
     pdf_path.write_bytes(b"%PDF-1.4")
     fake_parser = _FakeParser(
@@ -350,3 +351,105 @@ def test_concurrent_process_document_calls_do_not_overlap(tmp_path):
             future.result()
 
     assert fake_parser.max_concurrent_calls == 1
+
+
+def test_missing_deepdoc_pages_keep_original_numbers_and_report_gaps(tmp_path, monkeypatch):
+    _patch_pdfplumber(monkeypatch, [_FakePdfplumberPage(text="") for _ in range(4)])
+    boxes = [
+        {"page_number": number, "text": text, "x0": 0, "x1": 1, "top": 0, "bottom": 1}
+        for number, text in [(1, "one"), (1, "more"), (3, "three")]
+    ]
+    parsed = DeepDocEngine(parser=_FakeParser(boxes)).process_document(tmp_path / "sample.pdf")
+
+    assert [page.page_number for page in parsed.pages] == [1, 3]
+    assert parsed.pages[0].plain_text == "one\nmore"
+    assert parsed.diagnostics.status == "partial"
+    assert parsed.diagnostics.coverage_ratio == 0.5
+    assert not parsed.diagnostics.reconstruction_passed
+    assert parsed.metadata["page_integrity"]["missing_pages"] == [2, 4]
+    assert parsed.metadata["page_integrity"]["duplicate_pages"] == []
+
+
+def test_deepdoc_recovers_only_missing_pages_with_source_text_or_ocr(monkeypatch, tmp_path):
+    scan = _FakePdfplumberPage(
+        text="watermark", images=[{"x0": 0, "x1": 595, "top": 0, "bottom": 842}]
+    )
+    _patch_pdfplumber(
+        monkeypatch,
+        [
+            _FakePdfplumberPage(text="keep original"),
+            _FakePdfplumberPage(text="native"),
+            scan,
+        ],
+    )
+    engine = DeepDocEngine(parser=_FakeParser([{"page_number": 1, "text": "original"}]))
+    calls = []
+
+    def read_scan(page):
+        calls.append(page)
+        return "scanned"
+
+    monkeypatch.setattr(engine._fallback, "_run_ocr", read_scan)
+    result = engine.process_document(tmp_path / "sample.pdf")
+    assert calls == [scan]
+    assert result.markdown_content == "original\n\nnative\n\nscanned"
+    assert [p.page_number for p in result.pages] == [1, 2, 3]
+    assert result.metadata["ocr_text_chars"] == len("scanned")
+    assert result.metadata["page_recovery"][2]["method"] == "simple_text"
+    assert result.metadata["page_recovery"][3]["method"] == "simple_ocr"
+    assert result.diagnostics.status == "partial"
+    assert result.diagnostics.warnings and not result.diagnostics.errors
+    assert "page_integrity" not in result.metadata
+
+
+def test_deepdoc_rejects_text_already_merged_and_scan_without_ocr(monkeypatch, tmp_path):
+    _patch_pdfplumber(
+        monkeypatch,
+        [
+            _FakePdfplumberPage(),
+            _FakePdfplumberPage(text="continued table"),
+            _FakePdfplumberPage(
+                text="watermark", images=[{"x0": 0, "x1": 595, "top": 0, "bottom": 842}]
+            ),
+        ],
+    )
+    engine = DeepDocEngine(
+        parser=_FakeParser([{"page_number": 1, "text": "title\ncontinued table"}]), enable_ocr=False
+    )
+    result = engine.process_document(tmp_path / "sample.pdf")
+    assert result.metadata["page_integrity"]["missing_pages"] == [2, 3]
+    assert result.metadata["page_recovery"][2]["reason"] == "possible_duplicate"
+    assert result.markdown_content == "title\ncontinued table"
+
+
+def test_page_boundaries_prevent_only_cross_page_table_merges():
+    from langparse.engines.pdf.deepdoc_engine import _PageBoundedTables
+
+    class Geometry:
+        def _y_dis(self, a, b):
+            return b["top"] - a["top"]
+
+    class Parser(_PageBoundedTables, Geometry):
+        pass
+
+    first = {"page_number": 1, "layout_type": "table", "top": 3}
+    second = {"page_number": 2, "layout_type": "table", "top": 8}
+    parser = Parser()
+    assert parser._y_dis(first, second) == float("inf")
+    assert parser._y_dis(first, dict(second, page_number=1)) == 5
+    assert parser._y_dis(first, dict(second, layout_type="text")) == 5
+
+
+def test_recovery_does_not_hide_out_of_order_pages(monkeypatch, tmp_path):
+    from langparse.engines.pdf.deepdoc import rendering
+    from langparse.types import ParsedPageResult
+
+    _patch_pdfplumber(monkeypatch, [_FakePdfplumberPage() for _ in range(3)])
+    pages = [ParsedPageResult(n, str(n)) for n in (3, 1)]
+    monkeypatch.setattr(rendering, "render_pages", lambda *args, **kwargs: pages)
+    for p in pages:
+        p.metadata.update(ocr_applied=False, ocr_text_chars=0)
+    result = DeepDocEngine(parser=_FakeParser([])).process_document(tmp_path / "sample.pdf")
+    assert [p.page_number for p in result.pages] == [3, 1]
+    assert result.metadata["page_integrity"]["out_of_order"]
+    assert result.metadata["page_integrity"]["missing_pages"] == [2]

@@ -600,3 +600,29 @@ def test_cli_plain_batch_writes_into_the_output_dir(tmp_path):
     assert main(["parse", str(source_dir), "--batch", "--output-dir", str(out)]) == 0
 
     assert list(out.rglob("*.md")), "no output written"
+
+
+def test_pdf_page_gap_fails_single_and_batch_exports(tmp_path, monkeypatch, capsys):
+    from langparse.core.engine import PageResult
+
+    class Engine:
+        def process(self, file_path, **kwargs):
+            yield PageResult(page_number=1, markdown_content="partial")
+
+    path = tmp_path / "gap.pdf"
+    path.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("langparse.services.parse_service.source_page_count", lambda _: 2)
+    monkeypatch.setattr(ParseService, "_create_engine", lambda *a, **kw: Engine())
+    monkeypatch.setattr(ParseService, "create_engine", lambda *a, **kw: Engine())
+    destination = tmp_path / "result.md"
+    destination.write_text("original")
+    assert main(["parse", str(path), "--output", str(destination)]) == 2
+    assert "missing=[2]" in capsys.readouterr().err
+    assert destination.read_text() == "original"
+
+    valid = tmp_path / "other.md"
+    valid.write_text("successful")
+    assert main(["parse", str(path), str(valid), "--batch"]) == 1
+    captured = capsys.readouterr()
+    assert "missing=[2]" in captured.err
+    assert captured.out.strip() == "successful"

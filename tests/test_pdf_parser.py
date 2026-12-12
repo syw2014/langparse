@@ -220,3 +220,67 @@ def test_pdf_parser_merges_config_and_runtime_extra_options(monkeypatch):
         "cache_dir": "/cache",
         "workers": 4,
     }
+
+
+def test_duplicate_pdf_page_does_not_mask_missing_page(tmp_path, monkeypatch):
+    from langparse.services.parse_service import ParseService
+
+    path = tmp_path / "sample.pdf"
+    path.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("langparse.services.parse_service.source_page_count", lambda _: 3)
+
+    class Engine:
+        def process(self, file_path):
+            for number in (3, 1, 1):
+                yield PageResult(page_number=number, markdown_content=str(number))
+
+    parsed = ParseService().parse_result(path, engine=Engine())
+    report = parsed.metadata["page_integrity"]
+    assert report["missing_pages"] == [2]
+    assert report["duplicate_pages"] == [1]
+    assert report["out_of_order"]
+    assert parsed.diagnostics.status == "partial"
+    assert parsed.diagnostics.coverage_ratio == 2 / 3
+
+
+def test_pdf_detects_internal_gaps_without_optional_source_reader(tmp_path, monkeypatch):
+    from langparse.services.parse_service import ParseService
+    from langparse.types import ParsedDocumentResult, ParsedPageResult
+
+    path = tmp_path / "sample.pdf"
+    path.write_bytes(b"%PDF-1.4")
+    monkeypatch.setitem(sys.modules, "pdfplumber", None)
+
+    class Engine:
+        def process_document(self, file_path):
+            return ParsedDocumentResult(
+                source=str(file_path),
+                filename=file_path.name,
+                engine="custom",
+                pages=[ParsedPageResult(page_number=2, markdown_content="two")],
+            )
+
+    parsed = ParseService().parse_result(path, engine=Engine())
+    assert parsed.metadata["page_integrity"]["expected_pages"] is None
+    assert parsed.metadata["page_integrity"]["missing_pages"] == [1]
+    assert parsed.diagnostics.status == "partial"
+
+
+def test_batch_rejects_incomplete_pdf_before_writing_output(tmp_path, monkeypatch):
+    from langparse.services.batch_service import BatchParseService
+
+    path = tmp_path / "sample.pdf"
+    path.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("langparse.services.parse_service.source_page_count", lambda _: 2)
+
+    class Engine:
+        def process(self, file_path):
+            yield PageResult(page_number=1, markdown_content="one")
+
+    batch = BatchParseService()
+    monkeypatch.setattr(batch.parse_service, "create_engine", lambda name: Engine())
+    result = batch.run([path], output_dir=tmp_path / "output")
+
+    assert result.failed_count == 1
+    assert "missing=[2]" in result.items[0].error_message
+    assert not (tmp_path / "output" / "sample.md").exists()

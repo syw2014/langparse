@@ -292,7 +292,10 @@ def _run(args, parser) -> int:
         )
         for rendered in result.rendered_outputs:
             print(rendered)
-        return 0
+        for item in result.items:
+            if item.status == "failed":
+                print(f"langparse: {item.source!r}: {item.error_message}", file=sys.stderr)
+        return 1 if result.failed_count else 0
 
     if len(args.inputs) != 1:
         parser.error(

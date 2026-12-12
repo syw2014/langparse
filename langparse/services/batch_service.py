@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 
+from langparse.engines.pdf.page_integrity import require_complete_pages
 from langparse.errors import classify_exception
 from langparse.metrics import BatchItemResult, BatchRunResult, collect_parse_metrics
 from langparse.parsers.registry import is_supported
@@ -265,6 +266,7 @@ class BatchParseService:
                 **workbook_model_kwargs,
                 **kwargs,
             )
+            require_complete_pages(parsed)
             chunks = parsed.chunks if chunk else None
             rendered = self.parse_service.render_output(parsed, fmt, chunks=chunks)
             if output_path is not None:

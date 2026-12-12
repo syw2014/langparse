@@ -4,12 +4,50 @@ from pathlib import Path
 from typing import Any
 
 from langparse.core.engine import PageResult
-from langparse.engines.pdf.simple import BasePDFEngine
+from langparse.engines.pdf.page_integrity import check_pdf_pages, source_page_count
+from langparse.engines.pdf.simple import BasePDFEngine, SimplePDFEngine
 from langparse.logging import get_logger
 from langparse.progress import ProgressCallback, ProgressReporter
-from langparse.types import ParsedDocumentResult
+from langparse.types import ParsedDocumentResult, ParseDiagnostics, ParsedPageResult
 
 logger = get_logger(__name__)
+
+
+def _overlaps_neighbor(text: str, neighbor: str) -> bool:
+    """Reject likely copies of text folded into a neighboring page by the model."""
+
+    def compact(value):
+        return "".join(c for c in value.casefold() if c.isalnum())
+
+    candidate, existing = compact(text), compact(neighbor)
+    if not candidate:
+        return True
+    if candidate in existing:
+        return True
+    # Distinct 4-grams tolerate OCR substitutions without matching a shared
+    # running header alone. Short texts require an exact match above.
+    grams = {candidate[i : i + 4] for i in range(len(candidate) - 3)}
+    if len(grams) < 32:
+        return False
+    other = {existing[i : i + 4] for i in range(len(existing) - 3)}
+    return len(grams & other) > len(grams) / 2
+
+
+class _PageBoundedTables:
+    """Keep DeepDoc's table geometry local to each source page.
+
+    The upstream distance heuristic can concatenate adjacent tables while
+    emitting only the first page's position. The result model needs each
+    physical table fragment to retain its own page number.
+    """
+
+    def _y_dis(self, a, b):
+        if (
+            a.get("layout_type") == b.get("layout_type") == "table"
+            and a["page_number"] != b["page_number"]
+        ):
+            return float("inf")
+        return super()._y_dis(a, b)
 
 
 class DeepDocEngine(BasePDFEngine):
@@ -37,6 +75,7 @@ class DeepDocEngine(BasePDFEngine):
         self.download_dir = download_dir
         self.model_policy = model_policy
         self._parser = parser
+        self._fallback = SimplePDFEngine(enable_ocr=kwargs.get("enable_ocr", True))
         # Batch runs share one engine (and thus one RAGFlowPdfParser) across
         # worker threads. RAGFlowPdfParser is deeply per-parse stateful --
         # __images__ resets self.boxes/self.page_images/etc. at the top of
@@ -62,7 +101,11 @@ class DeepDocEngine(BasePDFEngine):
             download_dir=self.download_dir,
             model_policy=self.model_policy,
         )
-        return RAGFlowPdfParser(model_dir=resolved_model_dir)
+
+        class PageParser(_PageBoundedTables, RAGFlowPdfParser):
+            pass
+
+        return PageParser(model_dir=resolved_model_dir)
 
     def _classify_ocr_pages(self, file_path: Path) -> dict[int, bool]:
         """Per-page {page_number: bool} saying whether a page's text should be
@@ -98,6 +141,63 @@ class DeepDocEngine(BasePDFEngine):
             logger.warning("Skipping OCR-applied classification for %s: %s", file_path, exc)
             return {}
 
+    def _recover_missing_pages(self, file_path, pages, ocr_pages):
+        # Do not normalize duplicate or out-of-order results. They must reach
+        # the integrity check unchanged, even if other pages are missing.
+        if any(a.page_number >= b.page_number for a, b in zip(pages, pages[1:], strict=False)):
+            return {}
+        existing = {p.page_number: p for p in pages}
+        missing = sorted(ocr_pages.keys() - existing.keys())
+        if not missing:
+            return {}
+        recovery = {}
+        try:
+            import pdfplumber
+
+            with pdfplumber.open(file_path) as pdf:
+                for number in missing:
+                    scanned = ocr_pages[number]
+                    method = "simple_ocr" if scanned else "simple_text"
+                    try:
+                        page = pdf.pages[number - 1]
+                        if scanned:
+                            text = (
+                                self._fallback._run_ocr(page) if self._fallback.enable_ocr else ""
+                            )
+                        else:
+                            text = page.extract_text() or ""
+                    except Exception as exc:
+                        recovery[number] = {"status": "failed", "reason": type(exc).__name__}
+                        continue
+                    text = text.strip()
+                    if not text:
+                        recovery[number] = {"status": "failed", "reason": "no_text"}
+                        continue
+                    if any(
+                        n in existing and _overlaps_neighbor(text, existing[n].plain_text)
+                        for n in (number - 1, number + 1)
+                    ):
+                        recovery[number] = {"status": "failed", "reason": "possible_duplicate"}
+                        continue
+                    recovery[number] = {"status": "recovered", "method": method}
+                    pages.append(
+                        ParsedPageResult(
+                            page_number=number,
+                            markdown_content=text,
+                            plain_text=text,
+                            metadata={
+                                "engine_name": "simple",
+                                "fallback_reason": "deepdoc_missing_page",
+                                "ocr_applied": scanned,
+                                "ocr_text_chars": len(text) if scanned else 0,
+                            },
+                        )
+                    )
+        except Exception as exc:
+            logger.warning("DeepDoc page recovery unavailable for %s: %s", file_path, exc)
+        pages.sort(key=lambda page: page.page_number)
+        return recovery
+
     def process_document(
         self,
         file_path: Path,
@@ -132,7 +232,8 @@ class DeepDocEngine(BasePDFEngine):
         reporter.emit("rendering")
         ocr_pages = self._classify_ocr_pages(file_path)
         pages = render_pages(boxes, ocr_pages=ocr_pages)
-        return ParsedDocumentResult(
+        recovery = self._recover_missing_pages(file_path, pages, ocr_pages)
+        parsed = ParsedDocumentResult(
             source=str(file_path),
             filename=Path(file_path).name,
             engine="deepdoc",
@@ -145,6 +246,22 @@ class DeepDocEngine(BasePDFEngine):
                 "ocr_text_chars": sum(page.metadata["ocr_text_chars"] for page in pages),
             },
         )
+
+        if recovery:
+            parsed.metadata["page_recovery"] = recovery
+            recovered = [n for n, result in recovery.items() if result["status"] == "recovered"]
+            if recovered:
+                parsed.diagnostics = ParseDiagnostics(
+                    status="partial",
+                    warnings=[
+                        f"DeepDoc returned no blocks on pages {recovered}. "
+                        "Recovered text only, without layout or table structure."
+                    ],
+                )
+        # OCR classification enumerates every source page, including pages for
+        # which DeepDoc returned no box. Keep the original page identifiers.
+        check_pdf_pages(parsed, len(ocr_pages) if ocr_pages else source_page_count(file_path))
+        return parsed
 
     def process(
         self, file_path: Path, *, progress_callback: ProgressCallback | None = None, **kwargs

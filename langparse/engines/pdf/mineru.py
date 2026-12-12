@@ -5,6 +5,7 @@ from typing import Any
 from langparse.core.engine import PageResult
 from langparse.engines.pdf.mineru_client import MinerUClient
 from langparse.engines.pdf.mineru_service import MinerUServiceManager
+from langparse.engines.pdf.page_integrity import check_pdf_pages, source_page_count
 from langparse.engines.pdf.simple import BasePDFEngine
 from langparse.progress import ProgressCallback, ProgressReporter
 from langparse.types import ParsedDocumentResult, ParsedElement, ParsedPageResult
@@ -224,7 +225,7 @@ class MinerUEngine(BasePDFEngine):
                 for item in engine_specific_items
             ),
         }
-        return ParsedDocumentResult(
+        parsed = ParsedDocumentResult(
             source=str(file_path),
             filename=file_path.name,
             engine="mineru",
@@ -240,6 +241,9 @@ class MinerUEngine(BasePDFEngine):
                 **quality_metadata,
             },
         )
+
+        check_pdf_pages(parsed, source_page_count(file_path))
+        return parsed
 
     def process(
         self, file_path: Path, *, progress_callback: ProgressCallback | None = None, **kwargs

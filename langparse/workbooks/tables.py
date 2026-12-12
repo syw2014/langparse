@@ -4,6 +4,7 @@ import re
 
 from openpyxl.utils import get_column_letter, range_boundaries
 
+from langparse.workbooks.grouped_headers import grouped_header_start
 from langparse.workbooks.labels import is_section_label, is_total_label
 from langparse.workbooks.types import (
     CandidateRegion,
@@ -54,7 +55,7 @@ def interpret_logical_table(
     context = [
         text
         for row_number in fragments[0].context_row_numbers
-        for text in [_row_text(sheet, row_number, min_col, max_col)]
+        for text in [_row_text(sheet, row_number, min_col, max_col, expand=False)]
         if text
     ]
     rows, sections = _build_rows_and_sections(
@@ -235,6 +236,20 @@ def _build_fragments(
                 diagnostics=[{"reason_code": "single_print_fragment"}],
             )
         ]
+
+    if not page_markers and "native_table_anchor" not in candidate.reason_codes:
+        header = grouped_header_start(sheet, min_col, min_row, max_col, max_row)
+        if header is not None:
+            return [
+                TableFragment(
+                    fragment_id=stable_id("fragment", candidate.source_ref.key),
+                    source_ref=candidate.source_ref,
+                    title_row_numbers=[header - 1] if header > min_row else [],
+                    context_row_numbers=list(range(min_row, header - 1)),
+                    header_row_numbers=[header, header + 1],
+                    diagnostics=[{"reason_code": "grouped_column_headers"}],
+                )
+            ]
 
     if not _valid_page_sequence(page_markers):
         title_rows, context_rows = (
@@ -460,11 +475,14 @@ def _raw_cell_text(sheet: SheetSnapshot, row_number: int, column: int) -> str:
     return cell.display_value
 
 
-def _row_text(sheet: SheetSnapshot, row_number: int, min_col: int, max_col: int) -> str:
+def _row_text(
+    sheet: SheetSnapshot, row_number: int, min_col: int, max_col: int, *, expand=True
+) -> str:
+    read = _cell_text if expand else _raw_cell_text
     return " | ".join(
         text
         for column in range(min_col, max_col + 1)
-        for text in [_cell_text(sheet, row_number, column).strip()]
+        for text in [read(sheet, row_number, column).strip()]
         if text
     )
 

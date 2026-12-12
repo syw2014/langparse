@@ -10,6 +10,7 @@ from openpyxl.formula import Tokenizer
 from openpyxl.utils import column_index_from_string, get_column_letter, range_boundaries
 from openpyxl.utils.cell import coordinate_to_tuple
 
+from langparse.workbooks.grouped_headers import grouped_header_start, record_shape
 from langparse.workbooks.labels import is_section_label, is_total_label
 from langparse.workbooks.types import (
     CandidateRegion,
@@ -103,8 +104,13 @@ def detect_candidate_regions(sheet: SheetSnapshot) -> list[CandidateRegion]:
             region.source_ref.range,
         )
     )
-    assigned = [coordinate for region in regions for coordinate in region.cell_refs]
-    if Counter(assigned) != Counter(occupied.keys()):
+    # Consuming the local map detects both missing and duplicate assignments
+    # without two extra counters spanning all cells.
+    for region in regions:
+        for coordinate in region.cell_refs:
+            if occupied.pop(coordinate, None) is None:
+                raise RuntimeError("Candidate region partition violated cell ownership")
+    if occupied:
         raise RuntimeError("Candidate region partition violated cell ownership")
     return regions
 
@@ -128,6 +134,7 @@ def _initial_coarse_regions(
             )
 
     coarse_regions = _join_section_bands(sheet, coarse_regions)
+    coarse_regions = _join_grouped_records(sheet, coarse_regions)
 
     for anchor in sheet.region_anchors:
         if anchor.kind != "excel_table" or anchor.source_ref.sheet_name != sheet.name:
@@ -151,6 +158,44 @@ def _initial_coarse_regions(
         coarse_regions,
         key=lambda rect: (rect.min_row, rect.min_column, rect.max_row, rect.max_column),
     )
+
+
+def _join_grouped_records(sheet: SheetSnapshot, bands: list[_Rect]) -> list[_Rect]:
+    """Join a separated body only when it repeats the previous table's schema."""
+    result: list[_Rect] = []
+    for band in bands:
+        prior = result[-1] if result else None
+        left, right = band.min_column, band.max_column
+        top, end = band.min_row, band.max_row
+        if not sheet.merged_ranges or right - left < 2:
+            result.append(band)
+            continue
+        # Separate only a trailing run of full-width notes. Do not absorb the
+        # next band when its own header, title, or record shape differs.
+        while end >= top:
+            cell = sheet.cells.get(f"{get_column_letter(left)}{end}")
+            if not cell or cell.colspan != right - left + 1 or cell.rowspan != 1:
+                break
+            end -= 1
+        if (
+            prior
+            and prior.min_column == left
+            and prior.max_column == right
+            and top == prior.max_row + 2
+            and end >= top
+            and grouped_header_start(sheet, left, prior.min_row, right, prior.max_row) is not None
+            and (shape := record_shape(sheet, prior.max_row, left, right))
+            and all(record_shape(sheet, r, left, right) == shape for r in range(top, end + 1))
+        ):
+            result[-1] = _Rect(left, prior.min_row, right, end)
+        elif end < band.max_row and grouped_header_start(sheet, left, top, right, end) is not None:
+            result.append(_Rect(left, top, right, end))
+        else:
+            result.append(band)
+            continue
+        if end < band.max_row:
+            result.append(_Rect(left, end + 1, right, band.max_row))
+    return result
 
 
 def _join_section_bands(sheet: SheetSnapshot, rectangles: list[_Rect]) -> list[_Rect]:
@@ -358,9 +403,6 @@ def _candidate_cuts(
     protected_rects: list[_Rect],
 ) -> list[_Cut]:
     cuts: dict[tuple[str, int], _Cut] = {}
-    # Formula-free exports are common. Never scan every cell for every possible
-    # row cut; tokenize each formula once and index the boundaries it protects.
-    formula_columns, formula_rows = _formula_boundaries(occupied, positions, rect)
     evidence = [
         (selected.rect, _anchor_reason(selected.anchor.kind))
         for selected in selected_anchors
@@ -384,8 +426,6 @@ def _candidate_cuts(
         cut = _Cut("vertical", boundary, "style_boundary")
         if not _cut_is_safe(sheet, rect, cut, protected_rects):
             continue
-        if boundary in formula_columns:
-            continue
         if _is_style_boundary(sheet, rect, boundary):
             cuts[key] = cut
         elif _is_density_boundary(occupied, positions, rect, boundary):
@@ -398,12 +438,21 @@ def _candidate_cuts(
         cut = _Cut("horizontal", boundary, "style_boundary")
         if not _cut_is_safe(sheet, rect, cut, protected_rects):
             continue
-        if boundary in formula_rows:
-            continue
         if _is_row_style_boundary(sheet, rect, boundary):
             cuts[key] = cut
         elif _is_row_density_boundary(occupied, positions, rect, boundary):
             cuts[key] = _Cut("horizontal", boundary, "density_boundary")
+
+    # Formula crossings veto only inferred cuts. Uniform tables have no such
+    # cuts, so avoid tokenizing every formula again just to build an unused index.
+    inferred = [
+        key for key, cut in cuts.items() if cut.reason in {"style_boundary", "density_boundary"}
+    ]
+    if inferred:
+        columns, rows = _formula_boundaries(occupied, positions, rect)
+        for axis, boundary in inferred:
+            if boundary in (columns if axis == "vertical" else rows):
+                del cuts[axis, boundary]
 
     return sorted(
         cuts.values(),
@@ -626,11 +675,6 @@ def _is_style_boundary(sheet: SheetSnapshot, rect: _Rect, boundary: int) -> bool
 def _is_row_style_boundary(sheet: SheetSnapshot, rect: _Rect, boundary: int) -> bool:
     if boundary - rect.min_row + 1 < 2 or rect.max_row - boundary < 2:
         return False
-    if not (
-        _rows_have_stable_visual_style(sheet, rect, boundary - 1, boundary)
-        and _rows_have_stable_visual_style(sheet, rect, boundary + 1, boundary + 2)
-    ):
-        return False
     comparisons = []
     for column in range(rect.min_column, rect.max_column + 1):
         top = sheet.cells.get(f"{get_column_letter(column)}{boundary}")
@@ -640,6 +684,11 @@ def _is_row_style_boundary(sheet: SheetSnapshot, rect: _Rect, boundary: int) -> 
                 (top.visual_style_id or top.style_id) != (bottom.visual_style_id or bottom.style_id)
             )
     if len(comparisons) < 2 or sum(comparisons) / len(comparisons) < 0.8:
+        return False
+    if not (
+        _rows_have_stable_visual_style(sheet, rect, boundary - 1, boundary)
+        and _rows_have_stable_visual_style(sheet, rect, boundary + 1, boundary + 2)
+    ):
         return False
     # Only inspect prospective table bodies after finding an actual style
     # transition. Uniform sparse sheets otherwise trigger quadratic scans.
@@ -735,6 +784,8 @@ def _is_density_boundary(
     rect: _Rect,
     boundary: int,
 ) -> bool:
+    if boundary not in (rect.min_column, rect.max_column - 1):
+        return False
     left = _Rect(rect.min_column, rect.min_row, boundary, rect.max_row)
     right = _Rect(boundary + 1, rect.min_row, rect.max_column, rect.max_row)
     left_width = left.max_column - left.min_column + 1
@@ -772,6 +823,8 @@ def _is_row_density_boundary(
     rect: _Rect,
     boundary: int,
 ) -> bool:
+    if boundary not in (rect.min_row, rect.max_row - 1):
+        return False
     top = _Rect(rect.min_column, rect.min_row, rect.max_column, boundary)
     bottom = _Rect(rect.min_column, boundary + 1, rect.max_column, rect.max_row)
     top_height = top.max_row - top.min_row + 1
@@ -808,8 +861,8 @@ def _formula_boundaries(
     positions: dict[str, tuple[int, int]],
     rect: _Rect,
 ) -> tuple[set[int], set[int]]:
-    columns: set[int] = set()
-    rows: set[int] = set()
+    columns: dict[int, int] = {}
+    rows: dict[int, int] = {}
     for coordinate, cell in occupied.items():
         if cell.formula is None:
             continue
@@ -818,9 +871,25 @@ def _formula_boundaries(
             continue
         for ref_column, ref_row in _local_formula_refs(cell.formula):
             if _contains(rect, ref_row, ref_column):
-                columns.update(range(min(column, ref_column), max(column, ref_column)))
-                rows.update(range(min(row, ref_row), max(row, ref_row)))
-    return columns, rows
+                if column != ref_column:
+                    left, right = sorted((column, ref_column))
+                    columns[left] = max(columns.get(left, 0), right)
+                if row != ref_row:
+                    top, bottom = sorted((row, ref_row))
+                    rows[top] = max(rows.get(top, 0), bottom)
+    return _covered_boundaries(columns), _covered_boundaries(rows)
+
+
+def _covered_boundaries(intervals: dict[int, int]) -> set[int]:
+    # Repeated references to a fixed cell can span the same rows thousands
+    # of times. Add each boundary at most once.
+    covered = set()
+    end = 0
+    for start, stop in sorted(intervals.items()):
+        if stop > end:
+            covered.update(range(max(start, end), stop))
+            end = stop
+    return covered
 
 
 def _local_formula_refs(formula: str) -> list[tuple[int, int]]:

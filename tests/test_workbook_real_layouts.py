@@ -101,3 +101,55 @@ def test_nullable_text_records_keep_header_and_do_not_match_total_in_prose(tmp_p
 
     assert [r.role for r in table.rows] == ["header", "data", "data", "data"]
     assert [c.path for c in table.columns] == [["标题"], ["正文"], ["可选字段"], ["作者"]]
+
+
+def test_grouped_columns_preserve_caption_tail_record_and_notes(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    for row in (1, 2, 9, 10):
+        sheet.merge_cells(f"B{row}:D{row}")
+    sheet["B1"] = "单位：台"
+    sheet["B2"] = "到货量"
+    sheet.merge_cells("B3:B4")
+    sheet.merge_cells("C3:D3")
+    sheet["B3"] = "城市"
+    sheet["C3"] = "季度"
+    sheet["C4"] = 1
+    sheet["D4"] = 2
+    for row, name in [(5, "南京"), (6, "成都"), (8, "上海")]:
+        sheet[f"B{row}"] = name
+        sheet[f"C{row}"] = 10
+        sheet[f"D{row}"] = 12
+    sheet["B9"] = "说明文字"
+    sheet["B10"] = "数据来源"
+
+    parsed = _parse(tmp_path, book)
+    table = _table(parsed)
+    assert table.title == "到货量"
+    assert table.context == ["单位：台"]
+    assert [c.path for c in table.columns] == [["城市"], ["季度", "1"], ["季度", "2"]]
+    assert [r.source_ref.range for r in table.rows if r.role == "data"] == [
+        "B5:D5",
+        "B6:D6",
+        "B8:D8",
+    ]
+    assert parsed.structure.sheets[0].blocks[-1].source_refs[0].range == "B9:D10"
+    assert parsed.diagnostics.reconstruction_passed
+
+
+def test_grouped_table_does_not_absorb_new_headers_after_gap(tmp_path):
+    book = Workbook()
+    sheet = book.active
+    sheet.merge_cells("A1:A2")
+    sheet.merge_cells("B1:C1")
+    sheet["A1"] = "地区"
+    sheet["B1"] = "销量"
+    sheet["B2"] = "线上"
+    sheet["C2"] = "线下"
+    sheet.append(["北区", 1, 2])
+    sheet.append(["南区", 3, 4])
+    sheet.append([])
+    sheet.append(["项目", "编号", "负责人"])
+    sheet.append(["测试", 3, "李"])
+    result = _parse(tmp_path, book)
+    assert [b.source_refs[0].range for b in result.structure.sheets[0].blocks] == ["A1:C4", "A6:C7"]

@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 
 from openpyxl.utils import get_column_letter, range_boundaries
 
+from langparse.workbooks.grouped_headers import grouped_header_start
 from langparse.workbooks.modeling import RegionChoice
 from langparse.workbooks.modeling.types import REGION_RULE_VERSION
 from langparse.workbooks.types import CandidateRegion, SheetSnapshot, stable_id
@@ -87,7 +88,9 @@ def extract_region_features(
         for nonempty in [[value for value in row if value]]
     )
     has_page_sequence = any(PAGE_RE.search(value) for value in flat_values)
-    has_stable_table_schema = _has_stable_table_schema(
+    has_stable_table_schema = grouped_header_start(
+        sheet, *range_boundaries(candidate.source_ref.range)
+    ) is not None or _has_stable_table_schema(
         values,
         numeric_grid_rows=numeric_grid_rows,
         numeric_grid_columns=numeric_grid_columns,

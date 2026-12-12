@@ -70,6 +70,9 @@ result = AutoParser.parse_result("report.docx")  # requires langparse[docx]
 
 ## Excel: query and export a Workbook Bundle
 
+For workbook facts and structure, use `.xlsx` or `.xlsm`. Legacy `.xls` files
+use xlrd and return worksheet tables with `diagnostics.status="partial"`.
+
 Install `langparse[excel]` first. This example creates a small workbook and
 queries its source facts and recovered tables:
 

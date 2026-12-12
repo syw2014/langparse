@@ -2,6 +2,8 @@
 read conclusively, and that the extension is still the fallback when it can't
 (plain text, legacy OLE binaries)."""
 
+from pathlib import Path
+
 import docx
 import pandas as pd
 
@@ -134,21 +136,13 @@ class TestExcelParserContentSniffing:
         assert "1" in result.markdown_content
         assert "3" in result.markdown_content
 
-    def test_still_reads_legacy_xls_by_extension(self, tmp_path, monkeypatch):
-        # Legacy binary .xls can't be sniffed without a dependency we don't
-        # have; parse_result must still hand it to pd.read_excel as before.
-        # ExcelParser does `import pandas as pd` lazily inside the method,
-        # which resolves to this same cached module object, so patching it
-        # here is enough to observe which pandas reader it picked.
-        legacy = tmp_path / "old.xls"
-        _write_ole_cfb_stub(legacy)
-        calls = []
-        monkeypatch.setattr(
-            pd,
-            "read_excel",
-            lambda *a, **k: calls.append((a, k)) or {"Sheet1": pd.DataFrame({"A": [1]})},
-        )
+    def test_reads_legacy_xls_with_compatibility_diagnostics(self):
+        # Synthetic BIFF8 workbook created with xlwt 1.3.0.
+        result = ExcelParser().parse_result(Path(__file__).parent / "fixtures" / "legacy.xls")
 
-        ExcelParser().parse_result(legacy)
-
-        assert calls, "pd.read_excel should have been used for the legacy .xls path"
+        assert result.pages[0].tables == [
+            {"sheet_name": "明细", "rows": [["名称", "数量"], ["铅笔", "12"]]}
+        ]
+        assert result.diagnostics.status == "partial"
+        assert not result.diagnostics.reconstruction_passed
+        assert result.structure is None

@@ -42,7 +42,7 @@ pip install --pre "langparse[all]==0.1.0rc2"
 
 - `pdf`: PDF 解析支持 (pdfplumber)
 - `docx`: Word 文档解析支持 (python-docx)
-- `excel`: Excel/CSV 解析支持 (pandas, openpyxl, tabulate, Pillow)
+- `excel`: Excel/CSV 解析支持 (pandas, openpyxl, xlrd, tabulate, Pillow)。旧版 `.xls` 通过 xlrd 读取工作表数据，结果标记为 `partial`。
 - `ocr`: OCR 支持 (rapidocr_onnxruntime)
 - `mineru`: 仅安装本地 MinerU API/编排基础包；远程 API 不需要，本地推理后端按部署选择官方 extra
 - `all`: 安装所有可选依赖

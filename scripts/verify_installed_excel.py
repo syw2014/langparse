@@ -22,6 +22,10 @@ def main():
     if installed.is_relative_to(checkout):
         raise RuntimeError("Wheel verification imported the source checkout")
     service = ParseService()
+    legacy = service.parse_result(checkout.parent / "tests" / "fixtures" / "legacy.xls")
+    assert legacy.diagnostics.status == "partial"
+    assert legacy.pages[0].tables[0]["rows"][1] == ["铅笔", "12"]
+
     with tempfile.TemporaryDirectory(prefix="langparse-wheel-") as directory:
         root = Path(directory)
         csv_path = root / "export.csv"
@@ -97,6 +101,7 @@ def main():
                 "parser_module": str(installed),
                 "python": sys.executable,
                 "checks": [
+                    "legacy_xls",
                     "csv_exact_values",
                     "drawing_object",
                     "retrieval",

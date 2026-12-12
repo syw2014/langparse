@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,8 @@ _QUALITY_METRICS = FACT_METRICS | frozenset(
         "block_recall",
         "header_path_accuracy",
         "row_role_f1",
+        "business_row_precision",
+        "business_row_recall",
         "form_field_exact_match",
         "matrix_axis_accuracy",
         "continuation_precision",
@@ -198,6 +201,8 @@ def load_workbook_quality_manifest(path: str | Path) -> WorkbookQualityManifest:
     sample_ids = [sample.sample_id for sample in samples]
     if len(sample_ids) != len(set(sample_ids)):
         raise WorkbookQualityManifestError("Duplicate sample_id")
+    if data["split"] == "holdout" and len({s.sha256 for s in samples}) != len(samples):
+        raise WorkbookQualityManifestError("Duplicate workbook content in holdout")
     if not samples:
         raise WorkbookQualityManifestError("Manifest must contain at least one sample")
     if not gate_names:
@@ -460,3 +465,25 @@ def _source_ref_sheet(value: str) -> str:
     if len(sheet_name) >= 2 and sheet_name.startswith("'") and sheet_name.endswith("'"):
         return sheet_name[1:-1].replace("''", "'")
     return sheet_name
+
+
+def load_excluded_hashes(paths: Sequence[str | Path]) -> set[str]:
+    """Compare frozen hashes only. Never open private files named by other manifests."""
+    hashes = set()
+    for path in paths:
+        data = json.loads(
+            Path(path).read_text(encoding="utf-8"), object_pairs_hook=_strict_object_pairs
+        )
+        if (
+            not isinstance(data, dict)
+            or data.get("split") not in ("tuning", "regression")
+            or not isinstance(data.get("samples"), list)
+            or not data["samples"]
+        ):
+            raise WorkbookQualityManifestError("Expected a nonempty tuning or regression manifest")
+        for sample in data["samples"]:
+            digest = sample.get("sha256") if isinstance(sample, dict) else None
+            if not isinstance(digest, str) or not re.fullmatch(r"(?:sha256:)?[a-f0-9]{64}", digest):
+                raise WorkbookQualityManifestError("Invalid excluded sample sha256")
+            hashes.add("sha256:" + digest.removeprefix("sha256:"))
+    return hashes

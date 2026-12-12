@@ -135,6 +135,12 @@ def build_parser():
         help="evaluate complete workbook structure from a versioned manifest",
     )
     quality_cmd.add_argument("manifest")
+    quality_cmd.add_argument(
+        "--exclude-manifest",
+        action="append",
+        default=[],
+        help="reject workbooks already in this tuning or regression manifest (repeatable)",
+    )
     quality_cmd.add_argument("--output-dir", default="reports/workbook-quality")
     quality_cmd.add_argument(
         "--no-markdown", action="store_true", help="disable markdown summary output"
@@ -164,6 +170,7 @@ def _run(args, parser) -> int:
             args.manifest,
             output_dir=args.output_dir,
             markdown=not args.no_markdown,
+            exclude_manifests=args.exclude_manifest,
         )
         print(
             "langparse: workbook quality benchmark completed "

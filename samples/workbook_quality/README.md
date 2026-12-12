@@ -43,3 +43,25 @@ uv run python samples/workbook_quality/build_seed.py
 ```
 
 不要从 LangParse 当前输出反向生成真值；这样会把现有错误固化为满分答案。
+
+## 业务行和独立样本验收
+
+指标 schema v3 和公开数据集 v3 新增 `business_row_precision`、`business_row_recall`。
+两个指标按 Sheet 名和源范围匹配 data、total 行，重复输出降低精确率，遗漏降低召回率。
+data 与 total 互相误判由 `row_role_f1` 计分。公开样本要求两项均为 1。
+私有样本使用这两项指标时，应先标全业务行。
+
+`holdout` 清单内有相同 SHA-256 的工作簿时，验收返回 2。可重复传入
+`--exclude-manifest`，在解析前对比已有 tuning 和 regression 清单中的文件哈希。
+命中已知文件、排除清单缺少有效哈希时返回 2。检查只读取清单，无需访问历史源文件。
+
+```bash
+langparse eval-workbook samples/private/holdout.json \
+  --exclude-manifest samples/workbook_quality/public-manifest.json \
+  --exclude-manifest samples/golden-acceptance.local.json \
+  --output-dir reports/workbook-quality/holdout
+```
+
+汇总中的 `exclusion_check` 记录是否执行比对、去重后的历史文件数量和哈希集合摘要。
+未传入排除清单时 `checked=false`。哈希只能判断文件内容完全相同，另存或修改过的同源工作簿
+仍需按来源分组，避免进入不同集合。

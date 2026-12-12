@@ -11,7 +11,7 @@ from langparse.workbooks.quality.facts import evaluate_fact_truth
 from langparse.workbooks.quality.schema import WorkbookExpectation
 from langparse.workbooks.types import SourceRef, WorkbookIR
 
-WORKBOOK_QUALITY_METRIC_SCHEMA_VERSION = 2
+WORKBOOK_QUALITY_METRIC_SCHEMA_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,8 @@ class WorkbookQualityMetrics:
     object_fact_precision: float | None
     object_fact_recall: float | None
     object_semantic_recall: float | None
+    business_row_precision: float | None = None
+    business_row_recall: float | None = None
     formula_accuracy: float | None = None
     named_range_accuracy: float | None = None
     excel_table_accuracy: float | None = None
@@ -90,6 +92,13 @@ def evaluate_workbook_result(
         if block.logical_table is not None
         for row in block.logical_table.rows
     ]
+
+    # Match source locations independently of data vs total classification.
+    # Counter-based matching penalizes duplicated output as well as omitted rows.
+    business_precision, business_recall = _optional_precision_recall(
+        ((sheet, ref) for sheet, ref, role in expected_rows if role in {"data", "total"}),
+        ((sheet, ref) for sheet, ref, role in observed_rows if role in {"data", "total"}),
+    )
 
     expected_fields = [
         (sheet.name, block.source_range, label, _stable_value(value))
@@ -178,6 +187,8 @@ def evaluate_workbook_result(
         block_precision=block_precision,
         block_recall=block_recall,
         header_path_accuracy=_set_accuracy(expected_headers, observed_headers),
+        business_row_precision=business_precision,
+        business_row_recall=business_recall,
         row_role_f1=_set_f1(expected_rows, observed_rows),
         form_field_exact_match=_set_accuracy(expected_fields, observed_fields),
         matrix_axis_accuracy=_set_accuracy(expected_axes, observed_axes),

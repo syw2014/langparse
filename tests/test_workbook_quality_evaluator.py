@@ -114,6 +114,8 @@ def test_duplicate_observed_block_reduces_precision(tmp_path: Path):
 
     metrics = evaluate_workbook_result(expectation, parsed)
 
+    assert metrics.business_row_precision == 0.5
+    assert metrics.business_row_recall == 1.0
     assert metrics.block_precision == 0.5
     assert metrics.block_recall == 1.0
 

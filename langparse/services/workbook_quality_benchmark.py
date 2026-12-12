@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -17,7 +18,7 @@ from langparse.workbooks.quality.evaluator import (
     WorkbookQualityMetrics,
     evaluate_workbook_result,
 )
-from langparse.workbooks.quality.schema import load_workbook_quality_manifest
+from langparse.workbooks.quality.schema import load_excluded_hashes, load_workbook_quality_manifest
 
 
 class WorkbookQualityReportError(RuntimeError):
@@ -44,8 +45,20 @@ class WorkbookQualityBenchmarkService:
         *,
         output_dir: str | Path,
         markdown: bool = True,
+        exclude_manifests: Sequence[str | Path] = (),
     ) -> WorkbookQualityBenchmarkReport:
         manifest = load_workbook_quality_manifest(manifest_path)
+        excluded = load_excluded_hashes(exclude_manifests)
+        overlap = [s.sample_id for s in manifest.samples if s.sha256 in excluded]
+        if overlap:
+            raise WorkbookQualityReportError(
+                "Workbook content overlaps excluded data: " + ", ".join(overlap)
+            )
+        comparison = {
+            "checked": bool(excluded),
+            "excluded_file_count": len(excluded),
+            "digest": _payload_digest({"hashes": sorted(excluded)}) if excluded else None,
+        }
         output_root = Path(output_dir).resolve()
         validate_output_dir_isolation(manifest.source_root, output_root)
 
@@ -91,6 +104,7 @@ class WorkbookQualityBenchmarkService:
                 "maximum": manifest.quality_gate.maximum,
             },
             "artifact_options": {"markdown": markdown},
+            "exclusion_check": comparison,
             "results": sample_results,
         }
         run_digest = _payload_digest(run_payload)
@@ -102,6 +116,7 @@ class WorkbookQualityBenchmarkService:
             "dataset_digest": manifest.dataset_digest,
             "split": manifest.split,
             "parser_version": __version__,
+            "exclusion_check": comparison,
             "sample_count": len(sample_results),
             "metrics": aggregate,
             "quality_gate": run_payload["quality_gate"],
@@ -215,6 +230,7 @@ def _summary_markdown(summary: dict[str, Any]) -> str:
         f"- **Dataset Version**: {summary['dataset_version']}",
         f"- **Dataset Digest**: {summary['dataset_digest']}",
         f"- **Split**: {summary['split']}",
+        f"- **Excluded file hashes checked**: {summary['exclusion_check']['excluded_file_count']}",
         f"- **Parser Version**: {summary['parser_version']}",
         f"- **Metric Schema Version**: {summary['metric_schema_version']}",
         f"- **Status**: {summary['status']}",

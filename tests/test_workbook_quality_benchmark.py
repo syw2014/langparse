@@ -88,7 +88,7 @@ def test_runs_workbook_quality_benchmark_end_to_end(tmp_path: Path):
     )
 
     assert report.summary["status"] == "passed"
-    assert report.summary["metric_schema_version"] == 2
+    assert report.summary["metric_schema_version"] == 3
     assert report.summary["metrics"]["block_recall"] == 1.0
     assert report.summary["metrics"]["fallback_rate"] == 0.0
     assert report.output_path.joinpath("workbook-quality-results.jsonl").is_file()
@@ -305,3 +305,37 @@ def test_rejects_sample_changed_after_manifest_load(tmp_path: Path):
 
     with pytest.raises(WorkbookQualityReportError, match="no longer matches manifest"):
         service.run(manifest_path, output_dir=tmp_path / "reports")
+
+
+def test_holdout_rejects_repeated_content_and_regression_overlap(tmp_path, capsys):
+    from langparse.cli import main
+
+    manifest, workbook = _write_manifest(tmp_path)
+    payload = json.loads(manifest.read_text())
+    payload["split"] = "holdout"
+    duplicate = workbook.with_name("renamed.xlsx")
+    duplicate.write_bytes(workbook.read_bytes())
+    sample = payload["samples"][0]
+    payload["samples"].append(dict(sample, sample_id="copy", path=duplicate.name))
+    manifest.write_text(json.dumps(payload))
+    out = tmp_path / "reports"
+    args = ["eval-workbook", str(manifest), "--output-dir", str(out)]
+    assert main(args) == 2
+    assert "Duplicate workbook content" in capsys.readouterr().err
+
+    payload["samples"].pop()
+    manifest.write_text(json.dumps(payload))
+    regression = tmp_path / "known.json"
+    known = {"split": "regression", "samples": [{"sha256": sample["sha256"][7:]}]}
+    regression.write_text(json.dumps(known))
+    args.extend(["--exclude-manifest", str(regression)])
+    assert main(args) == 2
+    assert "overlaps excluded data" in capsys.readouterr().err
+    assert not out.exists()
+
+    known["samples"][0]["sha256"] = "sha256:" + "1" * 64
+    regression.write_text(json.dumps(known))
+    assert main(args) == 0
+    summary = json.loads(next(out.glob("*/workbook-quality-summary.json")).read_text())
+    assert summary["exclusion_check"]["excluded_file_count"] == 1
+    assert summary["metrics"]["business_row_recall"] == 1.0

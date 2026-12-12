@@ -650,7 +650,7 @@ def main() -> None:
     manifest = {
         "schema_version": 1,
         "dataset_id": "workbook-quality-seed",
-        "dataset_version": "2",
+        "dataset_version": "3",
         "split": "tuning",
         "source_root": "fixtures",
         "quality_gate": {
@@ -659,6 +659,8 @@ def main() -> None:
                 "block_recall": 1.0,
                 "header_path_accuracy": 1.0,
                 "row_role_f1": 1.0,
+                "business_row_precision": 1.0,
+                "business_row_recall": 1.0,
                 "form_field_exact_match": 1.0,
                 "matrix_axis_accuracy": 1.0,
                 "continuation_precision": 1.0,

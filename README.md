@@ -124,7 +124,7 @@ views derived from it, not replacements for it.
   logical tables, forms, matrices, text, and unclassified regions while keeping
   source ranges and confidence diagnostics.
 - **General document coverage:** Markdown, DOCX, legacy DOC, CSV, text, and PDF;
-  PDF currently supports `simple`, MinerU, and DeepDoc backends.
+  PDF defaults to `simple` and supports MinerU and DeepDoc. An optional [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎) runs offline. Install `langparse[paddle]` separately and set `LANGPARSE_PADDLE_MODEL_DIR` before selecting `--engine paddle`.
 - **Downstream-ready output:** normalized Markdown/JSON, source-aware chunks,
   batch processing, metrics, and quality checks.
 - **Optional model assistance:** explicit opt-in workbook disambiguation; the
@@ -486,13 +486,25 @@ For scans without native tables, Simple reuses OCR boxes and visible rules to
 group adjacent rows with matching column boundaries. Tables with `source="ocr_grid"`
 include `x_edges_px`, `y_edges_px` and `image_size_px`. Unassigned text stays in
 the document. Check `sequence_anomalies` for possible gaps in first-column
-numbering. Positions are one-based and the original readings are preserved.
+numbering. Positions are one-based. Built-in RapidOCR checks up to eight suspect
+numbers per page using two crops each. When both readings meet confidence
+thresholds and agree with adjacent numbers, the table and Markdown use the
+corrected number. Inspect `observed`, `cell_ocr` and `corrected` for evidence.
+For missing numbers with blank or weak nonnumeric readings, `detail_ocr` records
+any additional checks at double resolution. Repeated Chinese OCR substitutions
+in distinct contexts require visual agreement with the heading and a local
+Chinese font. See page `metadata["glyph_checks"]` for the evidence. This check
+is skipped when no supported font is available. Page `plain_text` keeps the
+initial reading. Custom OCR readers skip these checks.
 If enabled OCR is unavailable or yields no text, `parse_result()` reports
 `partial` and lists affected pages in `metadata["ocr_issues"]`.
 
 DeepDoc keeps table fragments on their source pages. For missing pages it tries
 native text or local OCR. Text-only recovery is marked `partial` and recorded
-in `metadata["page_recovery"]`.
+in `metadata["page_recovery"]`. For scanned three-column tables with suspected
+merged records or a missing final number, DeepDoc checks the source page OCR
+grid. See page `metadata["table_row_checks"]` for details. Conflicting values
+keep the DeepDoc reading and trigger `partial`.
 
 ### Measuring parse fidelity
 

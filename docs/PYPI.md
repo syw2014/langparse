@@ -37,7 +37,12 @@ pip install "langparse[docx]"      # DOCX
 pip install "langparse[excel,pdf,docx]"
 ```
 
-Optional PDF capabilities include `ocr` and `deepdoc`. Workbook model
+Optional PDF capabilities include `ocr` and `deepdoc`. For offline CPU layout and
+table recognition, install `langparse[paddle]` separately and point
+`LANGPARSE_PADDLE_MODEL_DIR` to the [local model files](https://github.com/syw2014/langparse/blob/main/docs/CPU_OCR_CHECK_2026-12-26.md).
+Select `--engine paddle` explicitly. The default remains `simple`.
+
+Workbook model
 assistance is available through `model` and requires explicit configuration.
 Calling an existing remote MinerU API needs only the core package; the `mineru`
 extra installs the package for local API orchestration. See the
@@ -153,5 +158,5 @@ DeepDoc, and local MinerU may need additional model assets or runtime setup.
 
 - [Detailed usage and backend configuration](https://github.com/syw2014/langparse/blob/main/README.md)
 - [Current capabilities and known gaps](https://github.com/syw2014/langparse/blob/main/docs/PROGRESS.md)
-- [0.1.0 release scope](https://github.com/syw2014/langparse/blob/main/docs/RELEASE_0.1.0.md)
+- [Release notes](https://github.com/syw2014/langparse/releases)
 - [Changelog](https://github.com/syw2014/langparse/blob/main/CHANGELOG.md)

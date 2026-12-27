@@ -68,7 +68,7 @@ flowchart LR
 - **工作簿语义结构重建**：确定性地区分逻辑表、表单、矩阵、文本和未分类区域，
   同时保留源范围、置信度和诊断信息。
 - **通用文档覆盖**：支持 Markdown、DOCX、旧版 DOC、CSV、文本和 PDF；PDF
-  当前可选 `simple`、MinerU 和 DeepDoc 后端。
+  默认使用 `simple`，另支持 MinerU、DeepDoc。可选的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)需单独安装 `langparse[paddle]` 并配置本地权重目录。
 - **下游可直接消费**：统一 Markdown/JSON、带来源引用的 chunks、批处理、指标和质量检查。
 - **可选模型辅助**：工作簿消歧必须显式启用；默认路径保持离线、确定性。
 
@@ -368,12 +368,20 @@ PDFParser(engine="simple", enable_ocr=True, ocr_min_chars=500)
 当扫描页没有原生表格时，Simple 会复用 OCR 坐标与可见表格线恢复连续、列边界一致的区域。
 `page.tables` 中的 `source="ocr_grid"` 表示推断出的表格，`x_edges_px` 和
 `y_edges_px` 记录相对于 `image_size_px` 的边界。跨列标题、签章等未归入表格的文字仍保留在正文。
-`sequence_anomalies` 列出首列连续编号中可疑的跳号和空缺，行列从 1 开始。原识别值保持不变。
+`sequence_anomalies` 列出首列连续编号中可疑的跳号和空缺，行列从 1 开始。内置 RapidOCR
+对每页最多 8 个可疑编号分别裁图识别两次。两次高置信度结果与邻行编号一致时，更新表格和
+Markdown。原值、复读记录和修正值分别见 `observed`、`cell_ocr` 和 `corrected`。
+缺号复读仍为空或仅得到低置信度的非数字片段时，可按双倍分辨率复查，记录在 `detail_ocr`。
+对同页两个不同上下文中重复出现的疑似错字，内置 OCR 会比对标题字形、左侧偏旁和本机中文字体。
+证据一致才更正，详情见页面 `metadata["glyph_checks"]`。缺少可用字体时跳过字形复核。
+页面 `plain_text` 保留初次识别结果。自定义 OCR 不会被重复调用。
 OCR 不可用或没有识别到文字时，`parse_result()` 会标记 `partial`，并在
 `metadata["ocr_issues"]` 记录问题页码。显式关闭 OCR 时保留原有文本层。
 
 DeepDoc 按源页保留跨页表格片段。缺页时会尝试提取原页文字或进行本地 OCR。
 仅恢复文字的结果标记为 `partial`，可通过 `metadata["page_recovery"]` 查看页码、方法和失败原因。
+对扫描件中疑似混行或末行缺号的三列表格，DeepDoc 会用原页 OCR 网格复核。
+页面 `metadata["table_row_checks"]` 记录核对结果。数值冲突时保留 DeepDoc 原值并标记 `partial`。
 
 ### 度量解析保真度
 

@@ -113,7 +113,7 @@ def test_pdf_check_rejects_watermark_only_success(runner):
     assert "scan_without_ocr" in {d["code"] for d in result["differences"]}
 
 
-@pytest.mark.parametrize("engine_name", ["simple", "deepdoc"])
+@pytest.mark.parametrize("engine_name", ["simple", "deepdoc", "paddle"])
 def test_runner_records_explicit_local_pdf_engine(runner, tmp_path, monkeypatch, engine_name):
     source = tmp_path / "inputs" / "scan.pdf"
     source.parent.mkdir()

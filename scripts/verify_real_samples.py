@@ -700,8 +700,8 @@ def _provenance():
 
 
 def run(manifest_path, output_dir, *, pdf_engine="simple", compress=False):
-    if pdf_engine not in {"simple", "deepdoc"}:
-        raise ValueError("Choose a local PDF engine: simple or deepdoc")
+    if pdf_engine not in {"simple", "deepdoc", "paddle"}:
+        raise ValueError("Choose a local PDF engine: simple, deepdoc or paddle")
     manifest_path, output_dir = Path(manifest_path).resolve(), Path(output_dir).resolve()
     manifest = _load_manifest(manifest_path)
     sources = [(manifest_path.parent / s["path"]).resolve() for s in manifest["samples"]]
@@ -738,11 +738,11 @@ def run(manifest_path, output_dir, *, pdf_engine="simple", compress=False):
             if source.suffix.lower() == ".pdf":
                 pages = _pdf_source(source, output)
                 result["source_pages"] = pages
-                engine_options = (
-                    {"model_policy": "require_existing"}
-                    if pdf_engine == "deepdoc"
-                    else {"enable_ocr": True}
-                )
+                engine_options = {
+                    "deepdoc": {"model_policy": "require_existing"},
+                    "simple": {"enable_ocr": True},
+                    "paddle": {},
+                }[pdf_engine]
                 parsed = service.parse_result(
                     source, engine_name=pdf_engine, chunk=True, **engine_options
                 )
@@ -902,7 +902,7 @@ def main(argv=None):
     execute.add_argument(
         "--compress", action="store_true", help="Gzip full parsed/chunk JSON artifacts"
     )
-    execute.add_argument("--pdf-engine", choices=("simple", "deepdoc"), default="simple")
+    execute.add_argument("--pdf-engine", choices=("simple", "deepdoc", "paddle"), default="simple")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":

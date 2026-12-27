@@ -14,7 +14,7 @@ from langparse.config import settings
 from langparse.core.rendering import document_from_result
 from langparse.engines.pdf.deepdoc_engine import DeepDocEngine
 from langparse.engines.pdf.mineru import MinerUEngine
-from langparse.engines.pdf.other import PaddleOCRVLEngine
+from langparse.engines.pdf.paddle import PaddleStructureEngine
 from langparse.engines.pdf.page_integrity import (
     check_pdf_pages,
     require_complete_pages,
@@ -50,13 +50,13 @@ ENGINE_MAP = {
     "simple": SimplePDFEngine,
     "mineru": MinerUEngine,
     "deepdoc": DeepDocEngine,
+    "paddle": PaddleStructureEngine,
 }
 
 #: Reserved names with adapters in the tree but no working implementation.
 #: Selecting one fails immediately with an explanation instead of at parse time.
 PLANNED_ENGINES = {
     "vision_llm": VisionLLMEngine,
-    "paddle": PaddleOCRVLEngine,
 }
 
 
@@ -464,7 +464,9 @@ class ParseService:
                 status="partial",
                 reconstruction_passed=False,
                 warnings=[
-                    f"Scan text unavailable on pages {sorted(unread)}. Original text layer retained."
+                    f"Incomplete OCR on pages {sorted(unread)}. See metadata.ocr_issues."
+                    if engine_name == "paddle"
+                    else f"Scan text unavailable on pages {sorted(unread)}. Original text layer retained."
                 ],
             )
         # SimplePDFEngine emits exactly one result per enumerated source page.

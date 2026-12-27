@@ -44,6 +44,7 @@ class SimplePDFEngine(BasePDFEngine):
         self.ocr_min_chars = ocr_min_chars
         self.ocr_resolution = ocr_resolution
         self._recogniser = recogniser
+        self._review_numbers = recogniser is None
         # Batch runs share one engine across worker threads. The lock keeps
         # model loading (tens of seconds) from happening once per thread, and
         # serialises recognition because rapidocr states no thread-safety
@@ -64,12 +65,13 @@ class SimplePDFEngine(BasePDFEngine):
                 text = page.extract_text() or ""
                 ocr_applied = False
                 ocr_issue = None
+                glyph_checks = []
                 tables, table_markdown = self._extract_tables(page)
                 markdown_content = text
 
                 if self.enable_ocr and needs_ocr(page, min_chars=self.ocr_min_chars):
                     recovered, inferred, rendered, ocr_issue = self._recognize_page(
-                        page, detect_tables=not tables
+                        page, detect_tables=not tables, glyph_checks=glyph_checks
                     )
                     if recovered:
                         text = recovered
@@ -93,6 +95,7 @@ class SimplePDFEngine(BasePDFEngine):
                     metadata={
                         "engine_name": "simple",
                         **({"ocr_issue": ocr_issue} if ocr_issue else {}),
+                        **({"glyph_checks": glyph_checks} if glyph_checks else {}),
                         "ocr_applied": ocr_applied,
                         "ocr_text_chars": len(text) if ocr_applied else 0,
                     },
@@ -102,12 +105,17 @@ class SimplePDFEngine(BasePDFEngine):
         """Recognise a page, degrading to no text rather than failing the parse."""
         return self._recognize_page(page, detect_tables=False)[0]
 
-    def _recognize_page(self, page, *, detect_tables):
+    def _recognize_page(self, page, *, detect_tables, glyph_checks=None):
         try:
             with self._ocr_lock:
                 recogniser = self._build_recogniser_if_needed()
                 plain, tables, markdown = recognize_page(
-                    page, recogniser, self.ocr_resolution, detect_tables=detect_tables
+                    page,
+                    recogniser,
+                    self.ocr_resolution,
+                    detect_tables=detect_tables,
+                    review_numbers=self._review_numbers,
+                    glyph_checks=glyph_checks if self._review_numbers else None,
                 )
                 return plain, tables, markdown, None if plain else "no_text"
         except ImportError:

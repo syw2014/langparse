@@ -74,7 +74,9 @@ def ocr_page_text(
     return recognize_page(page, recogniser, resolution, detect_tables=False)[0]
 
 
-def recognize_page(page, recogniser, resolution, *, detect_tables=True):
+def recognize_page(
+    page, recogniser, resolution, *, detect_tables=True, review_numbers=False, glyph_checks=None
+):
     """Recognise once and reuse boxes for the structured and Markdown views."""
     image = page.to_image(resolution=resolution).original
     result, _elapsed = recogniser(image)
@@ -95,7 +97,34 @@ def recognize_page(page, recogniser, resolution, *, detect_tables=True):
         return plain, [], plain
     from langparse.engines.pdf.ocr_tables import recover_tables
 
-    tables, markdown = recover_tables(image, lines)
+    if glyph_checks is not None and lines and hasattr(image, "crop"):
+        from langparse.engines.pdf.ocr_glyphs import review_glyphs
+
+        try:
+            lines = review_glyphs(image, lines, glyph_checks)
+        except (ImportError, OSError, ValueError, TypeError, IndexError, KeyError):
+            # Optional font matching must never discard a valid first pass.
+            glyph_checks.clear()
+
+    # Rasterize only on demand and at most once per page. Keep the same
+    # page origin so the grid's pixel coordinates scale with the resolution.
+    from functools import lru_cache
+
+    @lru_cache(maxsize=1)
+    def detail():
+        return page.to_image(resolution=resolution * 2).original
+
+    tables, markdown = recover_tables(
+        image,
+        lines,
+        read_cell=recogniser if review_numbers else None,
+        detail=detail
+        if review_numbers
+        and resolution <= 150
+        and hasattr(image, "width")
+        and image.width * image.height <= 4_000_000
+        else None,
+    )
     return plain, tables, markdown
 
 

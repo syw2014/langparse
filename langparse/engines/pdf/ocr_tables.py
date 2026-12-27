@@ -81,16 +81,112 @@ def _sequence_anomalies(rows):
     offset, count = offsets.most_common(1)[0]
     if count < 4 or count < len(rows) * 0.75:
         return []
-    return [
+    flags = [
         {"row": i + 1, "column": 1, "observed": rows[i][0], "sequence_value": offset + i}
         for i in range(1, len(rows) - 1)
         if numbers[i] != offset + i
         and numbers[i - 1] == offset + i - 1
         and numbers[i + 1] == offset + i + 1
     ]
+    # A missing final serial lacks a following neighbor. Require a run of four
+    # explicit numbers and a populated body, then verify against the pixels.
+    if not rows[-1][0] and any(rows[-1][1:]) and len(rows) >= 5:
+        expected = offset + len(rows) - 1
+        if [r[0] for r in rows[-5:-1]] == [str(n) for n in range(expected - 4, expected)]:
+            flags.append(
+                {"row": len(rows), "column": 1, "observed": "", "sequence_value": expected}
+            )
+    return flags
 
 
-def recover_tables(image, lines):
+def _read_number(image, box, read_cell, threshold=False):
+    crop = image.crop(box)
+    if threshold:
+        crop = crop.convert("L").point(lambda v: 255 if v >= 128 else 0).convert("RGB")
+    result, _ = read_cell(crop, use_det=False, use_cls=False)
+    value, score = result[0] if result and len(result) == 1 else ("", 0)
+    return {"box_px": box, "text": value.strip(), "confidence": float(score)}
+
+
+# Retry a blank cell only when neither crop produced a number.
+# A weak fragment may carry a prefix, but no contradictory digits.
+def _inconclusive(reading, expected):
+    text = reading["text"]
+    digits = "".join(c for c in text if c.isdigit())
+    return not text or (
+        reading["confidence"] < 0.5 and not text.isdigit() and str(expected).startswith(digits)
+    )
+
+
+def _review_sequence(image, table, read_cell, budget, detail=None):
+    """Recheck isolated sequence gaps against the raster, never from numbering alone."""
+    xs, ys = table["x_edges_px"], table["y_edges_px"]
+    rows = table["rows"]
+    for flag in table["sequence_anomalies"]:
+        if not budget:
+            break
+        row = flag["row"] - 1
+        expected = flag["sequence_value"]
+        # Avoid padded identifiers, non-numeric labels, and empty separator rows.
+        if (
+            expected < 1
+            or not any(rows[row][1:])
+            or (flag["observed"] and not flag["observed"].isascii())
+            or (flag["observed"] and not flag["observed"].isdigit())
+            or rows[row - 1][0] != str(expected - 1)
+            or (row + 1 < len(rows) and rows[row + 1][0] != str(expected + 1))
+        ):
+            continue
+        left, right = xs[:2]
+        top, bottom = ys[row : row + 2]
+        size = min(right - left, bottom - top)
+        if size < 16:
+            continue
+        budget -= 1
+        attempts = []
+        flag["cell_ocr"] = attempts
+        tail = row == len(rows) - 1
+        small = round(size * 0.10)
+        for margin in (small, max(small + 1, round(size * 0.16))):
+            box = [left + margin, top + margin, right - margin, bottom - margin]
+            try:
+                if tail:
+                    flag["threshold"] = 128
+                attempts.append(_read_number(image, box, read_cell, threshold=tail))
+            except Exception as exc:
+                flag["review_error"] = type(exc).__name__
+                break
+
+        if (
+            detail is not None
+            and not flag["observed"]
+            and len(attempts) == 2
+            and all(_inconclusive(a, expected) for a in attempts)
+        ):
+            try:
+                raster = detail()
+                flag["detail_size_px"] = list(raster.size)
+                boxes = [a["box_px"] for a in attempts]
+                attempts = flag["detail_ocr"] = []
+                for x0, y0, x1, y1 in boxes:
+                    center = x0 + x1
+                    half = min(x1 - x0, int((y1 - y0) * 0.4 * len(str(expected))))
+                    box = [center - half, 2 * y0, center + half, 2 * y1]
+                    attempts.append(_read_number(raster, box, read_cell))
+            except Exception as exc:
+                flag["review_error"] = type(exc).__name__
+                continue
+        if (
+            len(attempts) == 2
+            and all(a["text"] == str(expected) and 0.85 <= a["confidence"] <= 1 for a in attempts)
+            and max(a["confidence"] for a in attempts) >= 0.95
+        ):
+            rows[row][0] = attempts[0]["text"]
+            flag["corrected"] = attempts[0]["text"]
+    return budget
+
+
+def recover_tables(image, lines, *, read_cell=None, detail=None):
     """Return tables and a Markdown view, keeping unassigned text exactly once."""
     text = [line for _, line in lines]
     if len(lines) < 3 or not hasattr(image, "convert"):
@@ -104,6 +200,7 @@ def recover_tables(image, lines):
         except (IndexError, TypeError, ValueError, KeyError):
             continue
     tables = []
+    review_budget = 8
     if points:
         for xs, ys in _grids(image):
             cells = {}
@@ -127,6 +224,10 @@ def recover_tables(image, lines):
                     "image_size_px": list(image.size),
                 }
             )
+            if read_cell is not None:
+                review_budget = _review_sequence(
+                    image, tables[-1], read_cell, review_budget, detail
+                )
             rendered = [
                 "| " + " | ".join(value.replace("|", r"\|") for value in row) + " |" for row in rows
             ]

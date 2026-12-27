@@ -378,3 +378,110 @@ def test_sequence_warning_preserves_reading_and_ignores_weak_evidence():
     assert rows[1] == ["27"]
     assert not _sequence_anomalies(rows[:4])
     assert not _sequence_anomalies([["02"], ["04"], ["06"], ["08"], ["10"]])
+
+
+def test_sequence_review_requires_matching_confident_crops_and_preserves_evidence():
+    from PIL import Image
+
+    from langparse.engines.pdf.ocr_tables import _review_sequence, _sequence_anomalies
+
+    def review(results):
+        rows = [[s, "item"] for s in ("22", "27", "24", "25", "26", "27")]
+        table = {
+            "rows": rows,
+            "x_edges_px": [0, 50, 120],
+            "y_edges_px": list(range(0, 241, 40)),
+            "sequence_anomalies": _sequence_anomalies(rows),
+        }
+        reads = iter(results)
+
+        def read(crop, *, use_det, use_cls):
+            assert not use_det and not use_cls
+            return [next(reads)], 0
+
+        assert _review_sequence(Image.new("RGB", (120, 240)), table, read, 1) == 0
+        return table["rows"][1][0], table["sequence_anomalies"][0]
+
+    number, flag = review([("23", 0.99), ("23", 0.95)])
+    assert number == flag["corrected"] == "23"
+    assert flag["observed"] == "27"
+    assert len(flag["cell_ocr"]) == 2
+    for pair in [
+        [("23", 0.99), ("27", 0.99)],
+        [("23", 0.99), ("23", 0.25)],
+        [("29", 0.99), ("29", 0.99)],
+        [],
+    ]:
+        number, flag = review(pair)
+        assert number == "27"
+        assert "corrected" not in flag
+
+
+def test_trailing_serial_needs_a_run_and_a_populated_record():
+    from langparse.engines.pdf.ocr_tables import _sequence_anomalies
+
+    rows = [[str(n), "item"] for n in range(5, 9)]
+    assert not _sequence_anomalies([*rows, ["", ""]])
+    assert not _sequence_anomalies([*rows[1:], ["", "item"]])
+    assert _sequence_anomalies([*rows, ["", "item"]]) == [
+        {"row": 5, "column": 1, "observed": "", "sequence_value": 9}
+    ]
+
+
+def test_detail_review_only_retries_blank_reads_with_consensus():
+    from PIL import Image
+
+    from langparse.engines.pdf.ocr_tables import _review_sequence, _sequence_anomalies
+
+    def review(results):
+        rows = [[s, "item"] for s in ("10", "11", "", "13", "14")]
+        table = {
+            "rows": rows,
+            "x_edges_px": [0, 60, 100],
+            "y_edges_px": list(range(0, 201, 40)),
+            "sequence_anomalies": _sequence_anomalies(rows),
+        }
+        values = iter(results)
+        image = Image.new("RGB", (100, 200))
+        _review_sequence(
+            image, table, lambda *a, **kw: ([next(values)], 0), 1, lambda: image.resize((200, 400))
+        )
+        return rows[2][0], table["sequence_anomalies"][0]
+
+    blank, match = ("", 0), ("12", 0.98)
+    value, evidence = review([blank, blank, match, match])
+    assert value == "12"
+    assert evidence["detail_size_px"] == [200, 400]
+    assert len(evidence["detail_ocr"]) == 2
+    assert review([blank, blank, match, ("17", 0.99)])[0] == ""
+    assert review([("1z", 0.4), blank, match, match])[0] == "12"
+    for conflict in ("1", "13", "7z"):
+        assert review([(conflict, 0.4), blank, match, match])[0] == ""
+    value, evidence = review([blank, ("17", 0.9)])
+    assert not value and "detail_ocr" not in evidence
+
+
+def test_glyph_review_requires_distinct_contexts_and_independent_font_support(monkeypatch):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from langparse.engines.pdf import ocr_glyphs as review
+
+    def line(y, h, text):
+        return [[0, y], [100, y], [100, y + h], [0, y + h]], text
+
+    image = SimpleNamespace(height=600)
+    lines = [line(10, 50, "清单汇总"), line(90, 24, "情单编号"), line(140, 24, "附情单一份")]
+    data = np.eye(16)
+    monkeypatch.setattr(review, "_glyph", lambda *args: data)
+    monkeypatch.setattr(review, "_font", lambda: SimpleNamespace(getname=lambda: ("test",)))
+    monkeypatch.setattr(review, "_template", lambda font, c: data if c == "清" else 1 - data)
+    checks = []
+    assert review.review_glyphs(image, lines[:2], checks) == lines[:2]
+    assert not checks
+    result = review.review_glyphs(image, lines, checks)
+    assert [t for _, t in result] == ["清单汇总", "清单编号", "附清单一份"]
+    assert checks[0]["observed"] == "情单编号"
+    monkeypatch.setattr(review, "_template", lambda font, c: data)
+    assert review.review_glyphs(image, lines, []) == lines

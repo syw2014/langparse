@@ -265,3 +265,89 @@ def test_sparse_formula_cache_keeps_zero_boolean_and_missing_values(tmp_path):
     assert result.cells["D10"].cached_value == 7
     assert result.cells["C14"].cached_value is None
     assert result.cells["C14"].display_value == "=1+2"
+
+
+def test_typed_formula_caches_match_standard_reader_with_implicit_coordinates(tmp_path):
+    from datetime import datetime
+    from xml.etree import ElementTree as ET
+    from zipfile import ZipFile
+
+    from openpyxl import load_workbook
+    from openpyxl.utils.datetime import MAC_EPOCH
+
+    source, path = tmp_path / "before.xlsx", tmp_path / "typed.xlsx"
+    book = Workbook()
+    book.epoch = MAC_EPOCH
+    sheet = book.active
+    sheet["A2"] = "label"
+    sheet["B2"] = "=1+1"
+    sheet["C2"] = "=2+1"
+    sheet["C2"].number_format = "yyyy-mm-dd"
+    sheet["A5"] = '="ready"'
+    sheet["B5"] = "=1/0"
+    book.save(source)
+    with ZipFile(source) as original, ZipFile(path, "w") as modified:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                xml = ET.fromstring(data)
+                cells = {cell.get("r"): cell for cell in xml.iterfind(".//{*}c")}
+                del cells["B2"].attrib["r"]
+                cells["B2"].find("{*}v").text = "2"
+                cells["C2"].find("{*}v").text = "3"
+                cells["A5"].set("t", "str")
+                cells["A5"].find("{*}v").text = "ready"
+                cells["B5"].set("t", "e")
+                cells["B5"].find("{*}v").text = "#DIV/0!"
+                data = ET.tostring(xml)
+            modified.writestr(name, data)
+
+    snapshot = OOXMLWorkbookAdapter().snapshot(path)
+    actual = snapshot.sheets[0].cells
+    normal = load_workbook(path, data_only=True)
+    for coordinate, cell in actual.items():
+        assert cell.cached_value == normal.active[coordinate].value
+    assert actual["B2"].formula == "=1+1"
+    assert actual["C2"].cached_value == datetime(1904, 1, 4)
+    assert actual["A5"].display_value == "ready"
+    assert actual["B5"].display_value == "#DIV/0!"
+    normal.close()
+
+
+def test_dimensionless_sheets_only_reread_for_formula_caches(tmp_path, monkeypatch):
+    from collections import Counter
+    from xml.etree import ElementTree as ET
+    from zipfile import ZipFile
+
+    source, path = tmp_path / "source.xlsx", tmp_path / "cached.xlsx"
+    book = Workbook(write_only=True)
+    book.create_sheet("输入").append([7])
+    book.create_sheet("结果").append(["='输入'!A1"])
+    book.save(source)
+    with ZipFile(source) as original, ZipFile(path, "w") as modified:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == "xl/worksheets/sheet2.xml":
+                xml = ET.fromstring(data)
+                xml.find(".//{*}v").text = "7"
+                data = ET.tostring(xml)
+            modified.writestr(name, data)
+
+    reads = Counter()
+    original_open = ZipFile.open
+
+    def count_reads(self, name, *args, **kwargs):
+        reads[name] += 1
+        return original_open(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(ZipFile, "open", count_reads)
+    first, second = OOXMLWorkbookAdapter().snapshot(path).sheets
+    assert first.cells["A1"].raw_value == 7
+    assert second.cells["A1"].cached_value == 7
+    assert reads["xl/worksheets/sheet1.xml"] == 1
+    assert reads["xl/worksheets/sheet2.xml"] == 2
+
+    monkeypatch.setattr("langparse.workbooks.adapters._formula_cache_rows", lambda _: None)
+    fallback = OOXMLWorkbookAdapter().snapshot(path).sheets[1].cells["A1"]
+    assert fallback.cached_value == 7
+    assert fallback.formula == "='输入'!A1"

@@ -825,8 +825,8 @@ def validate_workbook_source_refs(
         refs.extend(_logical_table_source_refs(continuation.logical_table))
         refs.extend(continuation.source_refs)
 
-    invalid = sorted({ref.key for ref in refs if not _valid_source_ref(ref, sheet_bounds)})
-    invalid_count = sum(not _valid_source_ref(ref, sheet_bounds) for ref in refs)
+    invalid = [ref.key for ref in refs if not _valid_source_ref(ref, sheet_bounds)]
+    invalid_count = len(invalid)
     if drawing_refs:
         from langparse.workbooks.objects import validate_object_source
 

@@ -58,7 +58,10 @@ def extract_region_features(
 ) -> RegionFeatures:
     """Compute deterministic, serializable signals for one candidate region."""
 
-    values, cells = _region_grid(sheet, candidate)
+    return _features_from_grid(sheet, candidate, *_region_grid(sheet, candidate))
+
+
+def _features_from_grid(sheet, candidate, values, cells) -> RegionFeatures:
     row_count = len(values)
     column_count = len(values[0]) if values else 0
     flat_values = [value for row in values for value in row if value != ""]
@@ -125,8 +128,9 @@ def classify_candidate_region(
 ) -> BlockClassification:
     """Classify a region conservatively with mutually exclusive rules."""
 
-    features = features if features is not None else extract_region_features(sheet, candidate)
-    values, _ = _region_grid(sheet, candidate)
+    values, cells = _region_grid(sheet, candidate)
+    if features is None:
+        features = _features_from_grid(sheet, candidate, values, cells)
     return _classify_region(values, features, candidate.reason_codes)
 
 
@@ -136,9 +140,9 @@ def assess_candidate_region(
 ) -> RegionAssessment:
     """Assess a region and register only locally compatible alternative kinds."""
 
-    features = extract_region_features(sheet, candidate)
+    values, cells = _region_grid(sheet, candidate)
+    features = _features_from_grid(sheet, candidate, values, cells)
     feature_digest = _structural_feature_digest(features)
-    values, _ = _region_grid(sheet, candidate)
     deterministic = _classify_region(values, features, candidate.reason_codes)
     choices = [
         RegionChoice(

@@ -4,10 +4,12 @@ import hashlib
 import json
 import re
 import warnings as python_warnings
+from copy import copy
 from dataclasses import asdict
 from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any, Protocol
+from zipfile import ZipFile
 
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
@@ -47,17 +49,8 @@ class OOXMLWorkbookAdapter:
         try:
             with python_warnings.catch_warnings(record=True) as emitted:
                 python_warnings.simplefilter("always")
-                formula_book = load_workbook(
-                    formula_stream,
-                    data_only=False,
-                    keep_vba=keep_vba,
-                    read_only=False,
-                )
-                value_book = load_workbook(
-                    value_stream,
-                    data_only=True,
-                    keep_vba=False,
-                    read_only=True,
+                formula_book, cache, value_sheets = _read_sheets(
+                    formula_stream, value_stream, keep_vba
                 )
             read_warnings = list(dict.fromkeys(str(item.message) for item in emitted))
             warnings.extend(read_warnings)
@@ -104,7 +97,7 @@ class OOXMLWorkbookAdapter:
             sheets = [
                 self._snapshot_sheet(
                     formula_sheet,
-                    value_book[formula_sheet.title],
+                    value_sheets[formula_sheet.title],
                     index,
                     warnings,
                     _merge_defined_name_anchors(
@@ -118,8 +111,8 @@ class OOXMLWorkbookAdapter:
         finally:
             if "formula_book" in locals():
                 formula_book.close()
-            if "value_book" in locals():
-                value_book.close()
+            if "cache" in locals():
+                cache.close()
             formula_stream.close()
             value_stream.close()
 
@@ -424,12 +417,109 @@ def _style_fingerprint(cell: Any, *, visual_only: bool = False) -> str:
     return hashlib.sha256(encoded).hexdigest()[:16]
 
 
+def _read_sheets(formula_stream, value_stream, keep_vba):
+    """Reuse sheet paths, shared strings and styles from the formula reader.
+
+    Opening a second read-only workbook scans all rows just to find dimensions
+    when the optional dimension tag is absent. We already have cell positions.
+    """
+    try:
+        from openpyxl.reader.excel import ExcelReader
+        from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+    except ImportError:
+        book = load_workbook(formula_stream, keep_vba=keep_vba)
+    else:
+        reader = ExcelReader(formula_stream, keep_vba=keep_vba)
+        reader.read()
+        book = reader.wb
+
+        class CacheSheet(ReadOnlyWorksheet):
+            def _get_size(self):
+                pass  # Both cache readers below supply their own bounds.
+
+            def _get_source(self):
+                return archive.open(self._worksheet_path)
+
+        archive = ZipFile(value_stream)
+        try:
+            paths = {
+                sheet.name: rel.target
+                for sheet, rel in reader.parser.find_sheets()
+                if rel.target in reader.valid_files and "chartsheet" not in rel.Type
+            }
+            # iter_rows also consults parent.data_only when the fast cache
+            # parser is unavailable. Share styles without changing the formula book.
+            value_parent = copy(book)
+            value_parent._data_only = True
+            sheets = {
+                sheet.title: CacheSheet(
+                    value_parent, sheet.title, paths[sheet.title], reader.shared_strings
+                )
+                for sheet in book.worksheets
+            }
+            return book, archive, sheets
+        except (KeyError, TypeError, AttributeError):
+            archive.close()
+
+    values = load_workbook(value_stream, read_only=True, data_only=True)
+    return book, values, values
+
+
+def _formula_cache_rows(value_sheet):
+    """Use openpyxl's typed decoding, skipping non-formula cells on the second pass."""
+    try:
+        from openpyxl.worksheet._reader import FORMULA_TAG, WorkSheetParser
+
+        open_source = value_sheet._get_source
+        shared_strings = value_sheet._shared_strings
+        book = value_sheet.parent
+        date_formats = book._date_formats
+        timedelta_formats = book._timedelta_formats
+    except (ImportError, AttributeError):
+        # The optimized reader uses openpyxl internals. Keep a public API fallback.
+        return None
+
+    class CacheReader(WorkSheetParser):
+        def parse_row(self, row):
+            formulas = [cell for cell in row if cell.find(FORMULA_TAG) is not None]
+            # Implicit columns depend on preceding cells, so retain the entire
+            # row when a formula has no explicit address.
+            if all(cell.get("r") for cell in formulas):
+                row[:] = formulas
+            return super().parse_row(row)
+
+    def rows():
+        with open_source() as source:
+            reader = CacheReader(
+                source,
+                shared_strings,
+                data_only=True,
+                epoch=book.epoch,
+                date_formats=date_formats,
+                timedelta_formats=timedelta_formats,
+            )
+            yield from reader.parse()
+
+    return rows()
+
+
 def _apply_formula_cache(value_sheet, formulas, captured):
     """Stream cached results once, with bounds taken from actual formula cells.
 
     Some producers write incorrect worksheet dimensions. Supplying explicit
     limits also avoids padding all rows to the width of a distant styled cell.
     """
+    rows = _formula_cache_rows(value_sheet)
+    if rows is not None:
+        for _, values in rows:
+            for value in values:
+                cached = value["value"]
+                if cached is not None:
+                    cell = captured.get((value["row"], value["column"]))
+                    if cell is not None and cell.formula is not None:
+                        cell.cached_value = cached
+                        cell.display_value = _display_value(cached)
+        return
     formulas.sort()
     first_col = min(c for _, c in formulas)
     last_col = max(c for _, c in formulas)

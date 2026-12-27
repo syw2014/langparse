@@ -68,7 +68,7 @@ flowchart LR
 - **工作簿语义结构重建**：确定性地区分逻辑表、表单、矩阵、文本和未分类区域，
   同时保留源范围、置信度和诊断信息。
 - **通用文档覆盖**：支持 Markdown、DOCX、旧版 DOC、CSV、文本和 PDF；PDF
-  默认使用 `simple`，另支持 MinerU、DeepDoc。可选的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)需单独安装 `langparse[paddle]` 并配置本地权重目录。
+  默认使用 `simple`，另支持 MinerU、DeepDoc。源码版新增的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)需在源码目录单独安装 `.[paddle]` 并配置本地权重目录。
 - **下游可直接消费**：统一 Markdown/JSON、带来源引用的 chunks、批处理、指标和质量检查。
 - **可选模型辅助**：工作簿消歧必须显式启用；默认路径保持离线、确定性。
 

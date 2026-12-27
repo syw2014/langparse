@@ -7,6 +7,18 @@ the pre-release development history.
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in CPU PDF parsing with PP-StructureV3 and PP-OCRv6 Small. Install `langparse[paddle]` separately and supply local model files. Simple remains the default.
+- Progress callbacks for parsing and batches, plus CLI progress on stderr with `--progress`.
+- Static INDIRECT reference tracking, business-row precision and recall, and duplicate-sample checks for Excel evaluations.
+
+### Fixed and improved
+
+- Recognize grouped Excel headers, data after blank rows and merged footnotes. Reuse styles and shared strings when reading formula caches and reduce repeated source checks.
+- Restore scanned table grids in Simple and review suspicious row numbers and repeated glyphs while retaining the original OCR text.
+- Keep source pages for split DeepDoc tables and review missing pages, mixed rows and missing numbers. Preserve conflicting values and report partial results.
+
 ## [0.1.1] - 2026-10-10
 
 ### Changed

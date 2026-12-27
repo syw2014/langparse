@@ -124,7 +124,7 @@ views derived from it, not replacements for it.
   logical tables, forms, matrices, text, and unclassified regions while keeping
   source ranges and confidence diagnostics.
 - **General document coverage:** Markdown, DOCX, legacy DOC, CSV, text, and PDF;
-  PDF defaults to `simple` and supports MinerU and DeepDoc. An optional [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎) runs offline. Install `langparse[paddle]` separately and set `LANGPARSE_PADDLE_MODEL_DIR` before selecting `--engine paddle`.
+  PDF defaults to `simple` and supports MinerU and DeepDoc. The unreleased source includes an optional [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎) for offline parsing. From the repository root install `.[paddle]` separately and set `LANGPARSE_PADDLE_MODEL_DIR` before selecting `--engine paddle`.
 - **Downstream-ready output:** normalized Markdown/JSON, source-aware chunks,
   batch processing, metrics, and quality checks.
 - **Optional model assistance:** explicit opt-in workbook disambiguation; the

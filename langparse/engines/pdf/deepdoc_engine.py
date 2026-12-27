@@ -198,6 +198,18 @@ class DeepDocEngine(BasePDFEngine):
         pages.sort(key=lambda page: page.page_number)
         return recovery
 
+    def _read_grid(self, file_path, number):
+        if not self._fallback.enable_ocr:
+            return "", [], "ocr_disabled"
+        import pdfplumber
+
+        with pdfplumber.open(file_path, pages=[number]) as pdf:
+            page = pdf.pages[0]
+            if page.page_number != number:
+                return "", [], "page_mismatch"
+            plain, grids, _, issue = self._fallback._recognize_page(page, detect_tables=True)
+            return plain, grids, issue
+
     def process_document(
         self,
         file_path: Path,
@@ -230,8 +242,14 @@ class DeepDocEngine(BasePDFEngine):
                 boxes = self._parser.parse_into_bboxes(str(file_path), callback=on_progress)
 
         reporter.emit("rendering")
+        from langparse.engines.pdf.deepdoc_rows import review_rows
+
         ocr_pages = self._classify_ocr_pages(file_path)
+        boxes, reviews = review_rows(boxes, ocr_pages, lambda n: self._read_grid(file_path, n))
         pages = render_pages(boxes, ocr_pages=ocr_pages)
+        for page in pages:
+            if page.page_number in reviews:
+                page.metadata["table_row_checks"] = reviews[page.page_number]
         recovery = self._recover_missing_pages(file_path, pages, ocr_pages)
         parsed = ParsedDocumentResult(
             source=str(file_path),
@@ -257,6 +275,14 @@ class DeepDocEngine(BasePDFEngine):
                         f"DeepDoc returned no blocks on pages {recovered}. "
                         "Recovered text only, without layout or table structure."
                     ],
+                )
+        for number, checks in reviews.items():
+            if any(
+                check["status"] == "unresolved" or "conflicting_value" in check for check in checks
+            ):
+                parsed.diagnostics = parsed.diagnostics or ParseDiagnostics(status="partial")
+                parsed.diagnostics.warnings.append(
+                    f"Page {number}: ambiguous numbered rows, see table_row_checks."
                 )
         # OCR classification enumerates every source page, including pages for
         # which DeepDoc returned no box. Keep the original page identifiers.

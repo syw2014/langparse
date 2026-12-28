@@ -80,12 +80,12 @@ langparse parse docs/ --batch --output-dir out --progress
 
 ## Project status
 
-The latest GitHub release is `0.1.1`. Core multi-format parsing,
+The latest GitHub release is `0.1.2`. Core multi-format parsing,
 structured OOXML workbooks, semantic chunking, batch processing, quality checks,
 and CI are available today. LangParse remains pre-1.0; see
 [docs/PROGRESS.md](docs/PROGRESS.md) for the module-by-module source of truth and
 known gaps. See the
-[release scope](docs/RELEASE_0.1.0.md).
+[release scope](https://github.com/syw2014/langparse/releases/tag/v0.1.2).
 
 ## Why LangParse?
 
@@ -124,7 +124,7 @@ views derived from it, not replacements for it.
   logical tables, forms, matrices, text, and unclassified regions while keeping
   source ranges and confidence diagnostics.
 - **General document coverage:** Markdown, DOCX, legacy DOC, CSV, text, and PDF;
-  PDF defaults to `simple` and supports MinerU and DeepDoc. The unreleased source includes an optional [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎) for offline parsing. From the repository root install `.[paddle]` separately and set `LANGPARSE_PADDLE_MODEL_DIR` before selecting `--engine paddle`.
+  PDF defaults to `simple` and supports MinerU and DeepDoc. Version 0.1.2 includes an optional [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎) for offline parsing. Install `langparse[paddle]` separately and set `LANGPARSE_PADDLE_MODEL_DIR` before selecting `--engine paddle`.
 - **Downstream-ready output:** normalized Markdown/JSON, source-aware chunks,
   batch processing, metrics, and quality checks.
 - **Optional model assistance:** explicit opt-in workbook disambiguation; the
@@ -135,7 +135,7 @@ views derived from it, not replacements for it.
 Install the current release:
 
 ```bash
-pip install "langparse==0.1.1"
+pip install "langparse==0.1.2"
 ```
 
 Install only the optional capabilities you need:

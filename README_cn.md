@@ -33,9 +33,9 @@ PDF 和 Word 能力让 LangParse 覆盖完整文档管道；Excel 是项目主�
 
 ## 项目状态
 
-当前 GitHub 正式版本为 `0.1.1`。多格式解析、OOXML 工作簿结构化、语义分块、
+当前 GitHub 正式版本为 `0.1.2`。多格式解析、OOXML 工作簿结构化、语义分块、
 批处理、质量检查和 CI 已可用。项目仍处于 pre-1.0；各模块的真实完成度和已知缺口
-以 [docs/PROGRESS.md](docs/PROGRESS.md) 为准。正式发布范围见 [发布说明](docs/RELEASE_0.1.0.md)。
+以 [docs/PROGRESS.md](docs/PROGRESS.md) 为准。正式发布范围见 [发布说明](https://github.com/syw2014/langparse/releases/tag/v0.1.2)。
 
 ## 为什么选择 LangParse？
 
@@ -68,7 +68,7 @@ flowchart LR
 - **工作簿语义结构重建**：确定性地区分逻辑表、表单、矩阵、文本和未分类区域，
   同时保留源范围、置信度和诊断信息。
 - **通用文档覆盖**：支持 Markdown、DOCX、旧版 DOC、CSV、文本和 PDF；PDF
-  默认使用 `simple`，另支持 MinerU、DeepDoc。源码版新增的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)需在源码目录单独安装 `.[paddle]` 并配置本地权重目录。
+  默认使用 `simple`，另支持 MinerU、DeepDoc。0.1.2 新增的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)需单独安装 `langparse[paddle]` 并配置本地权重目录。
 - **下游可直接消费**：统一 Markdown/JSON、带来源引用的 chunks、批处理、指标和质量检查。
 - **可选模型辅助**：工作簿消歧必须显式启用；默认路径保持离线、确定性。
 
@@ -77,7 +77,7 @@ flowchart LR
 安装当前候选版本：
 
 ```bash
-pip install "langparse==0.1.1"
+pip install "langparse==0.1.2"
 ```
 
 只安装实际需要的可选能力：

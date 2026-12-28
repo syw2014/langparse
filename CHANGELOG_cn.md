@@ -6,6 +6,8 @@
 
 ## [未发布]
 
+## [0.1.2] - 2026-12-27
+
 ### 新增
 
 - 新增可选的 Paddle CPU 后端，使用 PP-StructureV3 和 PP-OCRv6 Small 解析本地 PDF。单独安装 `langparse[paddle]` 并指定本地模型目录，默认仍使用 Simple。
@@ -17,6 +19,10 @@
 - 改进 Excel 分组表头、空行后明细和合并脚注识别，复用样式与共享字符串，减少公式缓存读取和来源校验开销。
 - Simple 为扫描表格恢复行列，对疑似错号和重复字形按证据复核，保留初次识别文本。
 - DeepDoc 保留跨页来源，复核缺页、混行与缺号。数值冲突时保留原值并标记部分解析。
+
+### 安全说明
+
+- Python 3.12 发布审计仅对 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) 作本版例外。该问题涉及 ImageMath，发布时尚无修复版本。安装 `excel`、`all` 等可选依赖会引入 Pillow。Python 3.10 的兼容依赖另有已知风险，建议使用 Python 3.12。
 
 ## [0.1.1] - 2026-10-10
 

@@ -1,13 +1,13 @@
 # LangParse 研发进度
 
-**主分支（尚未发布）** · 2026-12-27 · 核心运行时依赖为空
+**v0.1.2** · 2026-12-27 · 核心运行时依赖为空
 
 ## 2026-12-27
 
 - PDF 新增可选 Paddle CPU 后端。Simple 仍为默认，DeepDoc 保留。[三引擎实测](CPU_OCR_CHECK_2026-12-26.md)记录了精度、速度和内存差异。阿里跨页负例未通过，未接入自动合并。
 - Excel 复用工作簿共享数据，改进复杂表头和公式来源解析。[独立样本记录](INDEPENDENT_EXCEL_2026-12-12.md)与[真实样本回归](REAL_SAMPLE_REGRESSION.md)区分首次验收和修复后复测。
 - Python 3.12 锁定开发环境全套测试通过 926 项，跳过 2 项。其他平台以对应提交的 CI 为准。
-- 计划中的 0.1.2 发布等待依赖审计通过。Python 3.12 的全部 extras 仍命中 [Pillow 安全通告](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)，尚无已发布的修复版本。
+- Python 3.12 发布审计仅对 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) 作本版例外。该问题涉及 ImageMath，发布时尚无修复版本。安装 `excel`、`all` 等可选依赖会引入 Pillow。Python 3.10 的兼容依赖另有已知风险，建议使用 Python 3.12。
 
 ## 历史记录
 

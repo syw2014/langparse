@@ -7,6 +7,8 @@ the pre-release development history.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-27
+
 ### Added
 
 - Opt-in CPU PDF parsing with PP-StructureV3 and PP-OCRv6 Small. Install `langparse[paddle]` separately and supply local model files. Simple remains the default.
@@ -18,6 +20,10 @@ the pre-release development history.
 - Recognize grouped Excel headers, data after blank rows and merged footnotes. Reuse styles and shared strings when reading formula caches and reduce repeated source checks.
 - Restore scanned table grids in Simple and review suspicious row numbers and repeated glyphs while retaining the original OCR text.
 - Keep source pages for split DeepDoc tables and review missing pages, mixed rows and missing numbers. Preserve conflicting values and report partial results.
+
+### Security
+
+- The Python 3.12 release audit allows one exception for this release only, [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) in Pillow 13.0.0. This ImageMath issue has no published fix at release time. Extras including `excel` and `all` install Pillow. We recommend Python 3.12 because Python 3.10 compatibility pins have additional known vulnerabilities.
 
 ## [0.1.1] - 2026-10-10
 

@@ -41,8 +41,8 @@ Optional PDF capabilities include `ocr` and `deepdoc`. For CPU layout and table
 recognition, install `langparse[paddle]` separately and select `--engine paddle`.
 The default remains `simple`.
 
-PyPI 0.1.2 requires a [local model directory](https://github.com/syw2014/langparse/blob/main/docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎).
-The current source checkout downloads missing models to `~/.cache/langparse/paddle`
+See the [Paddle setup guide](https://github.com/syw2014/langparse/blob/main/docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎).
+Starting with 0.1.3, Paddle downloads missing models to `~/.cache/langparse/paddle`
 by default. To change the directory, use `--model-dir`, Python's `model_dir`,
 `LANGPARSE_PADDLE_MODEL_DIR` or `engines.paddle.model_dir`. Custom directories
 retain nonempty files. Paddle fills in missing or empty files and reuses the

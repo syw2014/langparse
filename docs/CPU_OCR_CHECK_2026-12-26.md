@@ -90,17 +90,16 @@ Paddle 在第 3 页保留了 28 行三列表格，第 28 行首格为空。新�
 
 ### 使用本地 Paddle 引擎
 
-`paddle` 需单独安装，`all` 不包含它。**PyPI 版 0.1.2 仍需手动指定本地模型目录。**
-当前源码版可以直接在仓库根目录运行以下命令：
+`paddle` 需单独安装，`all` 不包含它。从 0.1.3 起，首次解析会自动准备权重。
 
 ```sh
-pip install -e '.[paddle]'
+pip install 'langparse[paddle]==0.1.3'
 langparse parse input.pdf --engine paddle --format json --output result.json
 ```
 
-未配置模型目录时，源码版首次用 Paddle 解析 PDF 会从百度下载缺失的模型，缓存到当前用户的 `~/.cache/langparse/paddle`。本次实测 11 个模型解包后共约 902 MiB。缓存完整后可离线复用。默认的 `simple` 引擎不会触发下载。
+未配置模型目录时，首次用 Paddle 解析 PDF 会从百度下载缺失的模型，缓存到当前用户的 `~/.cache/langparse/paddle`。本次实测 11 个模型解包后共约 902 MiB。缓存完整后可离线复用。默认的 `simple` 引擎不会触发下载。
 
-如需改用其他目录，可通过 CLI 参数 `--model-dir`、Python 参数 `model_dir`、环境变量 `LANGPARSE_PADDLE_MODEL_DIR` 或配置项 `engines.paddle.model_dir` 指定 11 个模型子目录的父目录。也可用 `--download-dir` 指定目标，同时传入两个目录参数时优先使用 `--model-dir`。源码版在自定义目录中只补齐缺失或为空的模型文件，保留已有非空文件。
+如需改用其他目录，可通过 CLI 参数 `--model-dir`、Python 参数 `model_dir`、环境变量 `LANGPARSE_PADDLE_MODEL_DIR` 或配置项 `engines.paddle.model_dir` 指定 11 个模型子目录的父目录。也可用 `--download-dir` 指定目标，同时传入两个目录参数时优先使用 `--model-dir`。在自定义目录中只补齐缺失或为空的模型文件，保留已有非空文件。
 
 ```sh
 # 第一次使用时自动补齐文件

@@ -80,12 +80,12 @@ langparse parse docs/ --batch --output-dir out --progress
 
 ## Project status
 
-The latest GitHub release is `0.1.2`. Core multi-format parsing,
+The latest GitHub release is `0.1.3`. Core multi-format parsing,
 structured OOXML workbooks, semantic chunking, batch processing, quality checks,
 and CI are available today. LangParse remains pre-1.0; see
 [docs/PROGRESS.md](docs/PROGRESS.md) for the module-by-module source of truth and
 known gaps. See the
-[release scope](https://github.com/syw2014/langparse/releases/tag/v0.1.2).
+[release scope](https://github.com/syw2014/langparse/releases/tag/v0.1.3).
 
 ## Why LangParse?
 
@@ -126,8 +126,7 @@ views derived from it, not replacements for it.
 - **General document coverage:** Markdown, DOCX, legacy DOC, CSV, text, and PDF;
   PDF defaults to `simple` and supports MinerU, DeepDoc and the optional
   [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎).
-  With PyPI 0.1.2, install `langparse[paddle]` separately and configure a local model directory.
-  The current source checkout downloads missing Paddle models to `~/.cache/langparse/paddle`
+  Install `langparse[paddle]` separately. On first use, Paddle downloads missing Paddle models to `~/.cache/langparse/paddle`
   by default and reuses a complete cache offline. Choose a different directory with
   `--model-dir`, Python's `model_dir`, `LANGPARSE_PADDLE_MODEL_DIR` or `engines.paddle.model_dir`.
   In a custom directory, Paddle fills in missing or empty files and preserves nonempty files.
@@ -142,7 +141,7 @@ views derived from it, not replacements for it.
 Install the current release:
 
 ```bash
-pip install "langparse==0.1.2"
+pip install "langparse==0.1.3"
 ```
 
 Install only the optional capabilities you need:

@@ -6,6 +6,8 @@
 
 ## [未发布]
 
+## [0.1.3] - 2026-12-27
+
 ### 调整
 
 - Paddle 默认将缺失的模型下载到 `~/.cache/langparse/paddle`，缓存完整后可离线复用。通过 `--model-dir`、Python 参数 `model_dir`、`LANGPARSE_PADDLE_MODEL_DIR` 或 `engines.paddle.model_dir` 指定目录时，只补齐缺失或为空的文件，保留已有非空文件。可用 `--model-policy require_existing` 禁用下载。

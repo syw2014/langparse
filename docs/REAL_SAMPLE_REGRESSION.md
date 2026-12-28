@@ -31,7 +31,7 @@ uv run --no-sync python -m scripts.verify_real_samples run \
 DeepDoc 使用 `require_existing` 策略核验已有本地权重；缺少权重会失败，不会隐式下载。
 安装源码版 `.[paddle]` 后，可用 `--pdf-engine paddle` 运行 [Paddle CPU 解析](CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)。
 首次解析时默认下载缺失的模型到 `~/.cache/langparse/paddle`，缓存完整后可离线复用。
-通过环境变量 `LANGPARSE_PADDLE_MODEL_DIR` 或配置项 `engines.paddle.model_dir` 指定目录后，仍会自动补齐缺失或为空的文件，保留已有非空文件。PyPI 版 0.1.2 仍需手动准备权重并指定目录。
+通过环境变量 `LANGPARSE_PADDLE_MODEL_DIR` 或配置项 `engines.paddle.model_dir` 指定目录后，仍会自动补齐缺失或为空的文件，保留已有非空文件。自动下载功能从 0.1.3 起可用。
 `--pdf-engine` 接受 `simple`、`deepdoc` 和 `paddle`，报告记录所选引擎；默认仍为 `simple`。
 引擎切换不改变源文件标注，也不代表表格单元格、手写和签章内容已经准确识别。
 

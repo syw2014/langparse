@@ -48,9 +48,32 @@ jobs:
           uv run ruff format --check .
 
       - name: Audit all published extras
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           uv export --locked --no-dev --all-extras --no-emit-project --no-hashes --output-file "$RUNNER_TEMP/langparse-requirements.txt"
-          uvx --from "pip-audit==2.10.1" pip-audit -r "$RUNNER_TEMP/langparse-requirements.txt"
+          report="$RUNNER_TEMP/audit.json"
+          uvx --from "pip-audit==2.10.1" pip-audit -r "$RUNNER_TEMP/langparse-requirements.txt" -f json -o "$report" || {
+            status=$?
+            if [[ "$status" != 1 || "$RELEASE_TAG" != v0.1.2 ]]; then
+              cat "$report"
+              exit "$status"
+            fi
+            python - "$report" <<'PYTHON'
+          import json, sys
+
+          with open(sys.argv[1]) as stream:
+              dependencies = json.load(stream)["dependencies"]
+          findings = [
+              (dep["name"], dep["version"], vuln["id"], vuln["fix_versions"])
+              for dep in dependencies for vuln in dep["vulns"]
+          ]
+          print("Audit findings:", findings)
+          if findings != [("pillow", "13.0.0", "CVE-2026-137940", [])]:
+              sys.exit(1)
+          print("::warning::v0.1.2 only: Pillow ImageMath CVE-2026-137940 has no published fix.")
+          PYTHON
+          }
 
       - name: Build distributions
         run: uv build

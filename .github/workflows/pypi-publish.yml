@@ -55,7 +55,7 @@ jobs:
           report="$RUNNER_TEMP/audit.json"
           uvx --from "pip-audit==2.10.1" pip-audit -r "$RUNNER_TEMP/langparse-requirements.txt" -f json -o "$report" || {
             status=$?
-            if [[ "$status" != 1 || "$RELEASE_TAG" != v0.1.2 ]]; then
+            if [[ "$status" != 1 || "$RELEASE_TAG" != v0.1.3 ]]; then
               cat "$report"
               exit "$status"
             fi
@@ -71,7 +71,7 @@ jobs:
           print("Audit findings:", findings)
           if findings != [("pillow", "13.0.0", "CVE-2026-137940", [])]:
               sys.exit(1)
-          print("::warning::v0.1.2 only: Pillow ImageMath CVE-2026-137940 has no published fix.")
+          print("::warning::v0.1.3 only: Pillow ImageMath CVE-2026-137940 has no published fix.")
           PYTHON
           }
 

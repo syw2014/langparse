@@ -6,6 +6,7 @@
 
 - Paddle 首次解析时自动下载缺失的模型，默认缓存到 `~/.cache/langparse/paddle`。支持[自定义目录和严格离线模式](CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)。
 - 实测在已有 10 个模型的目录中从百度补齐第 11 个模型，用中英文 PDF 验证了解析和离线复用。
+- 0.1.3 的 Python 3.12 发布审计仅放行 Pillow 13.0.0 的 [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)。该问题涉及 ImageMath，发布时尚无修复版本。
 
 ## 0.1.2 · 2026-12-27
 

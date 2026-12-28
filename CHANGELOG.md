@@ -13,6 +13,8 @@ the pre-release development history.
 
 - Paddle downloads missing models to `~/.cache/langparse/paddle` by default and reuses a complete cache offline. In custom directories set via `--model-dir`, Python's `model_dir`, `LANGPARSE_PADDLE_MODEL_DIR` or `engines.paddle.model_dir`, Paddle fills in missing or empty files and preserves existing nonempty files. Use `--model-policy require_existing` to disable downloads.
 
+- The Python 3.12 release audit allows only [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) in Pillow 13.0.0 for this release. The ImageMath issue has no published fix at release time.
+
 ## [0.1.2] - 2026-12-27
 
 ### Added

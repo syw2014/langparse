@@ -124,7 +124,14 @@ views derived from it, not replacements for it.
   logical tables, forms, matrices, text, and unclassified regions while keeping
   source ranges and confidence diagnostics.
 - **General document coverage:** Markdown, DOCX, legacy DOC, CSV, text, and PDF;
-  PDF defaults to `simple` and supports MinerU and DeepDoc. Version 0.1.2 includes an optional [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎) for offline parsing. Install `langparse[paddle]` separately and set `LANGPARSE_PADDLE_MODEL_DIR` before selecting `--engine paddle`.
+  PDF defaults to `simple` and supports MinerU, DeepDoc and the optional
+  [Paddle CPU backend](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎).
+  With PyPI 0.1.2, install `langparse[paddle]` separately and configure a local model directory.
+  The current source checkout downloads missing Paddle models to `~/.cache/langparse/paddle`
+  by default and reuses a complete cache offline. Choose a different directory with
+  `--model-dir`, Python's `model_dir`, `LANGPARSE_PADDLE_MODEL_DIR` or `engines.paddle.model_dir`.
+  In a custom directory, Paddle fills in missing or empty files and preserves nonempty files.
+  Use `--model-policy require_existing` to disable downloads.
 - **Downstream-ready output:** normalized Markdown/JSON, source-aware chunks,
   batch processing, metrics, and quality checks.
 - **Optional model assistance:** explicit opt-in workbook disambiguation; the

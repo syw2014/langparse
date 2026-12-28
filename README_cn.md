@@ -68,7 +68,11 @@ flowchart LR
 - **工作簿语义结构重建**：确定性地区分逻辑表、表单、矩阵、文本和未分类区域，
   同时保留源范围、置信度和诊断信息。
 - **通用文档覆盖**：支持 Markdown、DOCX、旧版 DOC、CSV、文本和 PDF；PDF
-  默认使用 `simple`，另支持 MinerU、DeepDoc。0.1.2 新增的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)需单独安装 `langparse[paddle]` 并配置本地权重目录。
+  默认使用 `simple`，另支持 MinerU、DeepDoc 和可选的 [Paddle CPU 后端](docs/CPU_OCR_CHECK_2026-12-26.md#使用本地-paddle-引擎)。
+  PyPI 版 0.1.2 需单独安装 `langparse[paddle]` 并手动配置本地模型目录。
+  当前源码版用 `--engine paddle` 解析时默认将缺失的模型下载到 `~/.cache/langparse/paddle`，缓存完整后可离线复用。
+  可通过 `--model-dir`、Python 参数 `model_dir`、环境变量 `LANGPARSE_PADDLE_MODEL_DIR` 或配置项 `engines.paddle.model_dir`
+  指定目录。自定义目录只补齐缺失或为空的文件，保留已有非空文件。若要禁用下载，使用 `--model-policy require_existing`。
 - **下游可直接消费**：统一 Markdown/JSON、带来源引用的 chunks、批处理、指标和质量检查。
 - **可选模型辅助**：工作簿消歧必须显式启用；默认路径保持离线、确定性。
 

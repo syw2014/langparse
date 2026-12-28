@@ -7,6 +7,10 @@ the pre-release development history.
 
 ## [Unreleased]
 
+### Changed
+
+- Paddle downloads missing models to `~/.cache/langparse/paddle` by default and reuses a complete cache offline. In custom directories set via `--model-dir`, Python's `model_dir`, `LANGPARSE_PADDLE_MODEL_DIR` or `engines.paddle.model_dir`, Paddle fills in missing or empty files and preserves existing nonempty files. Use `--model-policy require_existing` to disable downloads.
+
 ## [0.1.2] - 2026-12-27
 
 ### Added

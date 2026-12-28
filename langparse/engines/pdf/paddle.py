@@ -121,12 +121,22 @@ def _page_result(data, number, dpi):
 
 
 class PaddleStructureEngine(BasePDFEngine):
-    def __init__(self, model_dir=None, cpu_threads=4, dpi=144, device="cpu", **kwargs):
+    def __init__(
+        self,
+        model_dir=None,
+        cpu_threads=4,
+        dpi=144,
+        device="cpu",
+        download_dir=None,
+        model_policy="download_if_missing",
+        **kwargs,
+    ):
         if device != "cpu":
             raise ValueError("PaddleStructureEngine only supports device='cpu'.")
         if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi <= 0:
             raise ValueError("dpi must be a positive integer")
-        self.model_dir = model_dir
+        self.model_dir = model_dir or download_dir
+        self.model_policy = model_policy
         self.cpu_threads = cpu_threads
         self.dpi = dpi
         self._lock = Lock()
@@ -140,7 +150,9 @@ class PaddleStructureEngine(BasePDFEngine):
         reporter = ProgressReporter(str(file_path), progress_callback)
         with self._lock:
             if self._pipeline is None:
-                self._pipeline = create_pipeline(self.model_dir, self.cpu_threads)
+                self._pipeline = create_pipeline(
+                    self.model_dir, self.cpu_threads, self.model_policy
+                )
         for number, total, image in _render_pages(file_path, self.dpi):
             with self._lock:
                 (result,) = self._pipeline.predict(image)

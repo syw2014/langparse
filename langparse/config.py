@@ -38,6 +38,7 @@ class Config:
         "LANGPARSE_MINERU_AUTO_INSTALL_RUNTIME": "engines.mineru.auto_install_runtime",
         "LANGPARSE_MINERU_RUNTIME_PACKAGE": "engines.mineru.runtime_package",
         "LANGPARSE_PADDLE_MODEL_DIR": "engines.paddle.model_dir",
+        "LANGPARSE_PADDLE_MODEL_POLICY": "engines.paddle.model_policy",
         "LANGPARSE_PADDLE_CPU_THREADS": "engines.paddle.cpu_threads",
         "LANGPARSE_DEEPDOC_DEVICE": "engines.deepdoc.device",
         "LANGPARSE_DEEPDOC_MODEL_DIR": "engines.deepdoc.model_dir",

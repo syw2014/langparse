@@ -1,8 +1,10 @@
-"""Lazy CPU-only PP-StructureV3 setup with explicit local model paths."""
+"""Lazy CPU-only PP-StructureV3 setup with managed or explicitly configured local models."""
 
 import os
 from pathlib import Path
 from threading import Lock
+
+from langparse.engines.pdf.paddle_models import FILES, ensure_models, model_root
 
 # PP-StructureV3 has a second OCR pipeline inside table recognition. It loads
 # its line classifier even when use_textline_orientation is off for the page.
@@ -22,15 +24,13 @@ _MODELS = {
 _IMPORT_LOCK = Lock()
 
 
-def _model_options(model_dir: str | Path | None) -> dict[str, str]:
-    if not model_dir:
-        raise ValueError("Paddle requires model_dir pointing to local PP-StructureV3 models.")
-    root = Path(model_dir).expanduser().resolve()
+def _model_options(model_dir: str | Path | None, *, download: bool = True) -> dict[str, str]:
+    root = ensure_models(_MODELS.values(), model_dir) if download else model_root(model_dir)
     options = {}
     missing = []
     for role, name in _MODELS.items():
         path = root / name
-        for filename in ("inference.json", "inference.pdiparams", "inference.yml"):
+        for filename in FILES:
             file = path / filename
             if not file.is_file() or not file.stat().st_size:
                 missing.append(f"{name}/{filename}")
@@ -43,11 +43,17 @@ def _model_options(model_dir: str | Path | None) -> dict[str, str]:
     return options
 
 
-def create_pipeline(model_dir: str | Path | None, cpu_threads: int):
+def create_pipeline(
+    model_dir: str | Path | None, cpu_threads: int, model_policy: str = "download_if_missing"
+):
     """Construct the offline pipeline. Do not import Paddle for other engines."""
     if isinstance(cpu_threads, bool) or not isinstance(cpu_threads, int) or cpu_threads < 1:
         raise ValueError("cpu_threads must be a positive integer.")
-    options = _model_options(model_dir)
+    if model_policy not in {"download_if_missing", "require_existing"}:
+        raise ValueError(f"Unsupported Paddle model_policy: {model_policy}")
+    options = (
+        _model_options(model_dir, download=False) if model_policy == "require_existing" else None
+    )
     # PaddleX reads this flag at import time, before it sees the local paths.
     with _IMPORT_LOCK:
         key = "PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK"
@@ -66,6 +72,8 @@ def create_pipeline(model_dir: str | Path | None, cpu_threads: int):
             else:
                 os.environ[key] = previous
 
+    if options is None:
+        options = _model_options(model_dir)
     return PPStructureV3(
         device="cpu",
         cpu_threads=cpu_threads,

@@ -1,6 +1,7 @@
 """Offline PP-StructureV3 adapter. All source boxes use top-left page raster pixels."""
 
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Lock
 
@@ -57,7 +58,7 @@ def _serial_checks(rows):
     return [dict(flag, row=indices[flag["row"] - 1] + 1) for flag in flags]
 
 
-def _page_result(data, number, dpi):
+def _page_result(data, number, dpi, dt=None, image=None):
     ocr = data.get("overall_ocr_res") or {}
     lines = []
     boxes = ocr.get("rec_boxes", [])
@@ -78,6 +79,12 @@ def _page_result(data, number, dpi):
         "dpi": dpi,
         "image_size_px": [data["width"], data["height"]],
     }
+    if dt:
+        if dt.engine.dt_tables:
+            metadata["engine_name"] = "dtocr"
+        dt.review_lines(image, lines)
+        if any("error" in line.get("dtocr", {}) for line in lines):
+            metadata["ocr_issue"] = "dtocr_unavailable"
     page = PageResult(page_number=number, markdown_content="", metadata=metadata)
     blocks = []
     texts = []
@@ -87,6 +94,11 @@ def _page_result(data, number, dpi):
         content = (block.get("block_content") or "").strip()
         bbox = block.get("block_bbox")
         element = ParsedElement(kind=kind, text=content, bbox=bbox)
+        if dt and dt.engine.dt_tables and kind in {"formula", "display_formula", "inline_formula"}:
+            dt.formula(image, element)
+            content = element.text
+            if "error" in element.metadata["dtocr"]:
+                metadata["ocr_issue"] = "dtocr_fallback"
         page.elements.append(element)
         if kind in {"image", "figure", "chart"}:
             page.images.append({"kind": kind, "bbox": bbox, "page_number": number})
@@ -99,6 +111,13 @@ def _page_result(data, number, dpi):
             matches = [t for t in table_results if t.get("pred_html") == content]
             if len(matches) == 1:
                 table["cell_boxes_px"] = matches[0].get("cell_box_list", [])
+            if dt:
+                dt.table(image, table, _serial_checks(rows))
+                if any("error" in entry for entry in table.get("dtocr", [])):
+                    metadata["ocr_issue"] = "dtocr_fallback"
+                rows, markup = table["rows"], table["html"]
+                if "paddle_html" in table:
+                    element.text = markup
             if flags := _serial_checks(rows):
                 table["sequence_anomalies"] = flags
                 metadata.setdefault("ocr_issue", "table_sequence_anomaly")
@@ -121,6 +140,8 @@ def _page_result(data, number, dpi):
 
 
 class PaddleStructureEngine(BasePDFEngine):
+    dt_tables = False
+
     def __init__(
         self,
         model_dir=None,
@@ -129,12 +150,24 @@ class PaddleStructureEngine(BasePDFEngine):
         device="cpu",
         download_dir=None,
         model_policy="download_if_missing",
+        ocr_fallback=None,
+        dtocr_endpoint=None,
+        dtocr_dir=None,
         **kwargs,
     ):
         if device != "cpu":
             raise ValueError("PaddleStructureEngine only supports device='cpu'.")
         if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi <= 0:
             raise ValueError("dpi must be a positive integer")
+        if ocr_fallback not in (None, "dtocr"):
+            raise ValueError("Paddle ocr_fallback must be 'dtocr' or None")
+        self.use_dt = self.dt_tables or ocr_fallback == "dtocr"
+        self.dtocr_dir = dtocr_dir
+        self.dt_client = None
+        if self.use_dt and dtocr_endpoint:
+            from langparse.engines.pdf.dtocr_client import DTClient
+
+            self.dt_client = DTClient(dtocr_endpoint)
         self.model_dir = model_dir or download_dir
         self.model_policy = model_policy
         self.cpu_threads = cpu_threads
@@ -153,10 +186,22 @@ class PaddleStructureEngine(BasePDFEngine):
                 self._pipeline = create_pipeline(
                     self.model_dir, self.cpu_threads, self.model_policy
                 )
+        if self.use_dt:
+            from langparse.engines.pdf.dtocr import DTSession
+        with DTSession(self) if self.use_dt else nullcontext() as dt:
+            yield from self._pages(file_path, reporter, dt)
+
+    def _pages(self, file_path, reporter, dt):
         for number, total, image in _render_pages(file_path, self.dpi):
             with self._lock:
                 (result,) = self._pipeline.predict(image)
                 data = result.json["res"]
-            page = _page_result(data, number, self.dpi)
+            page = _page_result(data, number, self.dpi, dt, image)
             reporter.emit("parsing", completed_units=number, total_units=total, unit="pages")
             yield page
+
+
+class DTOCREngine(PaddleStructureEngine):
+    """Use Paddle for layout and DT-OCR for detected tables."""
+
+    dt_tables = True

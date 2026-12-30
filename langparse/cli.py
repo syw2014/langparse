@@ -30,6 +30,9 @@ def build_parser():
     parse_cmd.add_argument("--engine", default=None)
     parse_cmd.add_argument("--device", default=None)
     parse_cmd.add_argument("--model-dir", default=None)
+    parse_cmd.add_argument("--dtocr-dir", help="Directory of local DT-OCR GGUF files")
+    parse_cmd.add_argument("--dtocr-endpoint", help="Loopback llama-server URL")
+    parse_cmd.add_argument("--ocr-fallback", choices=["dtocr"], help="Review Paddle OCR regions")
     parse_cmd.add_argument("--download-dir", default=None)
     parse_cmd.add_argument("--api-url", default=None)
     parse_cmd.add_argument("--api-host", default=None)
@@ -238,6 +241,9 @@ def _run(args, parser) -> int:
     parse_kwargs = {
         key: value
         for key, value in {
+            "dtocr_dir": args.dtocr_dir,
+            "dtocr_endpoint": args.dtocr_endpoint,
+            "ocr_fallback": args.ocr_fallback,
             "device": args.device,
             "model_dir": args.model_dir,
             "download_dir": args.download_dir,

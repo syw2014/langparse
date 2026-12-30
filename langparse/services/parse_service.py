@@ -14,7 +14,7 @@ from langparse.config import settings
 from langparse.core.rendering import document_from_result
 from langparse.engines.pdf.deepdoc_engine import DeepDocEngine
 from langparse.engines.pdf.mineru import MinerUEngine
-from langparse.engines.pdf.paddle import PaddleStructureEngine
+from langparse.engines.pdf.paddle import DTOCREngine, PaddleStructureEngine
 from langparse.engines.pdf.page_integrity import (
     check_pdf_pages,
     require_complete_pages,
@@ -51,6 +51,7 @@ ENGINE_MAP = {
     "mineru": MinerUEngine,
     "deepdoc": DeepDocEngine,
     "paddle": PaddleStructureEngine,
+    "dtocr": DTOCREngine,
 }
 
 #: Reserved names with adapters in the tree but no working implementation.
@@ -465,7 +466,7 @@ class ParseService:
                 reconstruction_passed=False,
                 warnings=[
                     f"Incomplete OCR on pages {sorted(unread)}. See metadata.ocr_issues."
-                    if engine_name == "paddle"
+                    if engine_name in {"paddle", "dtocr"}
                     else f"Scan text unavailable on pages {sorted(unread)}. Original text layer retained."
                 ],
             )

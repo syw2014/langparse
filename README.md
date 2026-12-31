@@ -33,6 +33,125 @@ where LangParse goes deliberately deeper.
 
 ---
 
+## Installation
+
+Use Python 3.10 or later. Choose one command for your files. The OCR extra includes PDF support.
+
+```bash
+python -m pip install langparse                    # TXT and Markdown
+python -m pip install "langparse[docx]"            # Word .docx
+python -m pip install "langparse[pdf]"             # PDF with selectable text
+python -m pip install "langparse[ocr]"             # Scanned PDF
+python -m pip install "langparse[excel]"           # Excel and CSV
+python -m pip install "langparse[excel,docx,ocr]"  # All of the above
+```
+
+## Quick start
+
+This example needs only the core package. It creates a temporary file and prints a heading and a paragraph.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from langparse import AutoParser
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "notes.md"
+    path.write_text("# Budget\n\nReview quarterly spending.", encoding="utf-8")
+    result = AutoParser.parse_result(path)
+    print(result.markdown_content)
+```
+
+After installing the matching extra, pass your file path to `AutoParser.parse_result`.
+For scans, inspect `result.diagnostics.status` and `result.metadata.get("ocr_issues", {})` for unread pages.
+
+> The examples using `--strict`, output format inference, `iter_logical_tables`, `iter_table_views`, batch improvements and DT-OCR require
+> the current source tree. Run `python -m pip install -e ".[excel,docx,ocr]"` at the repository root,
+> adjusting extras as needed. DT-OCR also requires [local setup](docs/DT_OCR_CPU_2026-12-30.md#使用方法).
+
+### Use the CLI
+
+```bash
+langparse parse report.docx
+langparse parse scan.pdf --strict --output scan.json
+langparse parse budget.xlsx --format workbook-json --output budget.json
+langparse parse docs/ --batch --chunk --metrics --output-dir out
+```
+
+Use `--output` for one file and `--batch --output-dir` for a directory. The default is Markdown.
+A single output ending in `.json` selects generic JSON unless you specify `--format`.
+Choose `workbook-json` explicitly for a Workbook Bundle. Partial results produce a warning on stderr.
+With `--strict`, the CLI writes available content and exits with status 1 for partial results.
+Run `python -m langparse parse --help` for grouped options.
+
+### Inspect Excel as structure
+
+For `.xlsx` and `.xlsm`, read adjacent tables separately and confirmed cross-sheet continuations
+once. Pass `merge_continuations=False` to read each source table individually.
+
+```python
+from langparse import AutoParser
+from langparse.workbooks import iter_logical_tables
+
+result = AutoParser.parse_result("budget.xlsx")
+for table in iter_logical_tables(result):
+    print([ref.key for ref in table.source_refs], table.confidence)
+    print([column.path for column in table.columns])
+    for row in table.rows:
+        if row.role == "data":
+            print(row.source_ref.key, row.values)
+```
+
+For forms, matrices and text regions, inspect `sheet.blocks` on each sheet in `result.structure.sheets`.
+
+### Export Excel records, DataFrames or CSV
+
+`iter_table_views` exports detail rows, keeping empty columns aligned. Header levels are joined
+with ` / ` and duplicate names get a numeric suffix. Use `include_source=True` for a
+`_source_range` column such as `Styled!C2:D2`.
+
+```python
+from langparse import AutoParser
+from langparse.workbooks import iter_table_views
+
+result = AutoParser.parse_result("budget.xlsx")
+for index, view in enumerate(iter_table_views(result), 1):
+    records = view.to_records(include_source=True)
+    frame = view.to_dataframe()
+    view.to_csv(f"out/table-{index}.csv", include_source=True)
+```
+
+The default `values="typed"` uses native values and cached formula results, returning `None`
+for uncached formulas without recalculating. Use `values="raw"` for formula expressions or
+`values="display"` for snapshot text. Iterate with `view.iter_records()` for large tables,
+inspect source cells with `view.iter_rows()`, or access headers and totals via `view.table`.
+
+### Batch output and incremental runs
+
+```bash
+langparse parse docs/ --batch --format json > documents.json
+langparse parse docs/ --batch --format jsonl > documents.jsonl
+langparse parse docs/ --batch --output-dir out --skip-existing --metrics
+```
+
+On batch stdout, `json` and `workbook-json` produce arrays. JSONL emits one document per line.
+Directories are non-recursive. The CLI warns and exits 1 if no files match. Input collisions are
+rejected before writing and each output is replaced atomically.
+
+With `--output-dir`, each document gets a file. The report `batch-results.jsonl` records
+`success`, `partial`, `failed` or `skipped`. See `batch-summary.json` for counts. Uncollected metrics
+are `null`. The `--skip-existing` flag checks input content, options, LangParse version and output
+content against the last report. Missing records, partial results and edited outputs trigger a new
+parse. Omit the flag to refresh after replacing model files at the same path.
+
+### Other extras
+
+Install `langparse[excel,model]` for optional model assistance or `langparse[deepdoc]` for DeepDoc.
+Calling an existing remote MinerU API needs only the core package. Install
+`langparse[mineru]` only when this Python environment must provide and start a
+local `mineru-api` orchestrator.
+
 ## Parsing progress
 
 Pass `progress_callback` to `AutoParser`, `ParseService`, `PDFParser`, or
@@ -60,10 +179,10 @@ optional model disambiguation), and rendering. Direct `ExcelParser` calls also
 emit those stages; the facade/service supplies the file lifecycle.
 
 Batch events use `phase="batch"`, `source=""`, and `unit="files"`. Notifications
-follow completion order while returned results retain the batch's sorted file order. Success,
+follow completion order while returned results retain the batch's sorted file order. Success, partial success,
 failure, and skip all count as finished files. Batch completion follows report
 writing and does not mean every file succeeded. Each `batch_item` event names
-the source and reports `completed`/`failed`/`skipped` after that item's output
+the source and reports `completed`/`partial`/`failed`/`skipped` after that item's output
 write. Empty batches report 0/0 with
 unknown percent. Ordinary callback exceptions are logged by type and isolated
 from parsing. Callbacks are synchronous: keep them brief. One batch serializes
@@ -137,78 +256,6 @@ views derived from it, not replacements for it.
 - **Optional model assistance:** explicit opt-in workbook disambiguation; the
   default path remains offline and deterministic.
 
-## Installation
-
-Install the current release:
-
-```bash
-pip install "langparse==0.1.3"
-```
-
-Install only the optional capabilities you need:
-
-```bash
-pip install "langparse[excel]"
-pip install "langparse[excel,model]"  # optional OpenAI workbook disambiguation
-pip install "langparse[deepdoc]"
-pip install "langparse[all]"
-```
-
-Calling an existing remote MinerU API needs only the core package. Install
-`langparse[mineru]` only when this Python environment must provide and start a
-local `mineru-api` orchestrator.
-
-## Quick start
-
-### Parse any supported document
-
-```python
-from langparse import AutoParser
-
-result = AutoParser.parse_result("report.docx")
-
-print(result.markdown_content)
-print(result.metadata)
-```
-
-The same entry point accepts PDF, DOCX, Excel, CSV, Markdown, and text. For PDF,
-select a backend only when you need one:
-
-```python
-result = AutoParser.parse_result("scan.pdf", engine="deepdoc")
-```
-
-### Inspect Excel as structure
-
-```python
-from langparse import ExcelParser
-from langparse.workbooks import WorkbookIR
-
-result = ExcelParser().parse_result("budget.xlsx")
-workbook = result.structure
-assert isinstance(workbook, WorkbookIR)
-assert workbook.snapshot is not None
-
-first_sheet = workbook.snapshot.sheets[0]
-print(first_sheet.cells["B2"].formula)
-
-for sheet in workbook.sheets:
-    for block in sheet.blocks:
-        print(block.kind, [ref.key for ref in block.source_refs])
-```
-
-The workbook IR remains linked to the original sheet and cell ranges. You can
-derive Markdown or chunks without losing the facts needed for validation and
-analysis.
-
-### Use the CLI
-
-```bash
-langparse parse report.docx --format markdown
-langparse parse budget.xlsx --format json --chunk
-langparse parse docs/ --batch --chunk --metrics --output-dir out
-```
-
 ### Chunking
 
 Chunks respect a size budget while following Markdown structure. Sections come
@@ -265,20 +312,17 @@ analysis_chunks = ParseService().chunk_result(
     parsed,
     chunk_profile="analysis",
 )
-print(parsed.structure.snapshot.sheets[0].cells["B2"].formula)
+cell = parsed.structure.snapshot.sheets[0].cells.get("B2")
+if cell is not None:
+    print(cell.formula)
 print(parsed.diagnostics.coverage_ratio)
 print([block.kind for block in parsed.structure.sheets[0].blocks])
 print(parsed.diagnostics.source_ref_validity_ratio)
-print(parsed.chunks[0].metadata["chunk_type"])
-print(parsed.chunks[0].metadata["source_ranges"])
-print(analysis_chunks[0].structured_payload.get("records"))
+for chunk in parsed.chunks[:1]:
+    print(chunk.metadata.get("chunk_type"), chunk.metadata.get("source_ranges"))
+for chunk in analysis_chunks[:1]:
+    print((chunk.structured_payload or {}).get("records"))
 
-logical_tables = [
-    block.logical_table
-    for sheet in parsed.structure.sheets
-    for block in sheet.blocks
-    if block.logical_table is not None
-]
 cross_sheet_tables = [
     continuation.logical_table for continuation in parsed.structure.table_continuations
 ]

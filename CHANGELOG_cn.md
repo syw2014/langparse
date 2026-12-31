@@ -6,6 +6,13 @@
 
 ## [未发布]
 
+- CLI 会报告不完整的解析和 OCR 问题页。`--strict` 保留输出并在结果不完整时返回 1。
+- 增加 `python -m langparse`，按用途整理帮助。单文件 `--output file.json` 默认写 JSON，显式格式优先。误用批量参数或分块配置会在解析前报错。
+- 新增 `iter_logical_tables(result)`，保留工作簿源范围并默认合并已确认的跨 Sheet 续表。统一缺依赖时的安装提示。
+- 批量 JSON 输出为数组，新增 JSONL。单文件和批量输出防止覆盖源文件，按文件原子写入。
+- 批量报告区分部分成功，未采集指标为 null。`--skip-existing` 仅复用上次报告中校验通过的完整结果。
+- 新增 `iter_table_views`，支持带类型和源范围的明细记录、DataFrame 与 CSV 导出。
+
 ## [0.1.3] - 2026-12-27
 
 ### 调整

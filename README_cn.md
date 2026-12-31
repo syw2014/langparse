@@ -31,6 +31,118 @@ PDF 和 Word 能力让 LangParse 覆盖完整文档管道；Excel 是项目主�
 
 ---
 
+## 安装
+
+Python 3.10 及以上。按文件类型选一条命令，扫描件的 `ocr` 已包含 PDF 解析依赖。
+
+```bash
+python -m pip install langparse                    # TXT、Markdown
+python -m pip install "langparse[docx]"            # Word .docx
+python -m pip install "langparse[pdf]"             # 可选中文字的 PDF
+python -m pip install "langparse[ocr]"             # 扫描版 PDF
+python -m pip install "langparse[excel]"           # Excel、CSV
+python -m pip install "langparse[excel,docx,ocr]"  # 同时处理以上格式
+```
+
+## 快速开始
+
+只装核心包就能运行。示例会创建临时文件，输出 `# 预算` 和一段正文。
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from langparse import AutoParser
+
+with TemporaryDirectory() as folder:
+    path = Path(folder) / "notes.md"
+    path.write_text("# 预算\n\n核对本季度支出。", encoding="utf-8")
+    result = AutoParser.parse_result(path)
+    print(result.markdown_content)
+```
+
+装好对应依赖后，把 `path` 换成自己的文件路径即可。扫描件也用默认入口，检查
+`result.diagnostics.status` 和 `result.metadata.get("ocr_issues", {})` 可以定位漏读页。
+
+> 以下的 `--strict`、输出格式推断、`iter_logical_tables`、`iter_table_views`、批处理改进和 DT-OCR 属于当前源码。
+> 使用这些功能请在仓库根目录执行 `python -m pip install -e ".[excel,docx,ocr]"`，按需调整依赖。DT-OCR 另需[本地运行环境](docs/DT_OCR_CPU_2026-12-30.md#使用方法)。
+
+### 使用 CLI
+
+```bash
+langparse parse report.docx
+langparse parse scan.pdf --strict --output scan.json
+langparse parse budget.xlsx --format workbook-json --output budget.json
+langparse parse docs/ --batch --chunk --metrics --output-dir out
+```
+
+单文件用 `--output`，批量用 `--batch --output-dir`。默认输出 Markdown，单文件输出名以
+`.json` 结尾时自动输出通用 JSON，显式 `--format` 优先。工作簿专用 JSON 需指定 `workbook-json`。
+解析不完整时，CLI 在标准错误中提示原因，保留可用内容。`--strict` 让这类任务以状态码 1 退出。
+也可用 `python -m langparse parse --help` 查看分组参数。
+
+### 读取 Excel 逻辑表
+
+对 `.xlsx` 和 `.xlsm`，用下面的方式读取每张逻辑表。同一 Sheet 上的并列表会分别返回，
+已确认的跨 Sheet 续表默认只返回一次。要逐个查看原表，传入 `merge_continuations=False`。
+
+```python
+from langparse import AutoParser
+from langparse.workbooks import iter_logical_tables
+
+result = AutoParser.parse_result("budget.xlsx")
+for table in iter_logical_tables(result):
+    print([ref.key for ref in table.source_refs], table.confidence)
+    print([column.path for column in table.columns])
+    for row in table.rows:
+        if row.role == "data":
+            print(row.source_ref.key, row.values)
+```
+
+表单、矩阵和文本区域可在 `result.structure.sheets` 的各个 `sheet.blocks` 中查看。
+
+### 将 Excel 明细导出为记录、DataFrame 或 CSV
+
+`iter_table_views` 只导出明细行，保留空列的位置。多级表头用 ` / ` 连接，重名列自动加序号。
+`include_source=True` 添加每行的 `_source_range`，例如 `Styled!C2:D2`。
+
+```python
+from langparse import AutoParser
+from langparse.workbooks import iter_table_views
+
+result = AutoParser.parse_result("budget.xlsx")
+for index, view in enumerate(iter_table_views(result), 1):
+    records = view.to_records(include_source=True)
+    frame = view.to_dataframe()
+    view.to_csv(f"out/table-{index}.csv", include_source=True)
+```
+
+默认 `values="typed"` 保留数字等类型，公式读取缓存，缺少缓存时返回 `None`，不重算。
+`values="raw"` 保留公式原文，`values="display"` 读取快照显示文本。大表可逐行调用
+`view.iter_records()`。用 `view.iter_rows()` 查看源单元格，用 `view.table` 查看表头和合计行。
+
+### 批量处理和增量更新
+
+```bash
+langparse parse docs/ --batch --format json > documents.json
+langparse parse docs/ --batch --format jsonl > documents.jsonl
+langparse parse docs/ --batch --output-dir out --skip-existing --metrics
+```
+
+批量输出到终端时，`json` 和 `workbook-json` 返回数组，`jsonl` 每行一个文档。
+目录只读取当前层，未匹配文件时 CLI 提示并返回 1。单文件和批量解析都会检查源文件冲突，每个文件单独原子写入。
+
+使用 `--output-dir` 时，每份文档单独保存。`batch-results.jsonl` 逐项记录 `success`、
+`partial`、`failed` 或 `skipped`，`batch-summary.json` 按状态计数。未收集的指标为 `null`。
+`--skip-existing` 依据上一次报告核验源文件内容、参数、LangParse 版本和输出内容。
+缺少有效记录、上次结果不完整或输出被修改时会重新解析。更换同路径的模型文件后，去掉该选项强制刷新。
+
+### 更多可选依赖
+
+用 `langparse[excel,model]` 启用可选的模型消歧依赖，用 `langparse[deepdoc]` 安装 DeepDoc。
+连接已有远程 MinerU API 只需要核心包。只有需要当前 Python 环境提供并启动本地
+`mineru-api` 编排服务时，才安装 `langparse[mineru]`。
+
 ## 项目状态
 
 当前 GitHub 正式版本为 `0.1.3`。多格式解析、OOXML 工作簿结构化、语义分块、
@@ -75,75 +187,6 @@ flowchart LR
   [DT-OCR 本地 CPU 模式](docs/DT_OCR_CPU_2026-12-30.md#使用方法)支持通过 `--engine paddle --ocr-fallback dtocr` 复核疑难区域，也可用 `--engine dtocr` 识别整张表格。
 - **下游可直接消费**：统一 Markdown/JSON、带来源引用的 chunks、批处理、指标和质量检查。
 - **可选模型辅助**：工作簿消歧必须显式启用；默认路径保持离线、确定性。
-
-## 安装
-
-安装当前候选版本：
-
-```bash
-pip install "langparse==0.1.3"
-```
-
-只安装实际需要的可选能力：
-
-```bash
-pip install "langparse[excel]"
-pip install "langparse[excel,model]"  # 可选的 OpenAI 工作簿消歧
-pip install "langparse[deepdoc]"
-pip install "langparse[all]"
-```
-
-连接已有远程 MinerU API 只需要核心包。只有需要当前 Python 环境提供并启动本地
-`mineru-api` 编排服务时，才安装 `langparse[mineru]`。
-
-## 快速开始
-
-### 解析任意已支持文档
-
-```python
-from langparse import AutoParser
-
-result = AutoParser.parse_result("report.docx")
-
-print(result.markdown_content)
-print(result.metadata)
-```
-
-同一入口可处理 PDF、DOCX、Excel、CSV、Markdown 和文本。PDF 只有在需要时才选择后端：
-
-```python
-result = AutoParser.parse_result("scan.pdf", engine="deepdoc")
-```
-
-### 把 Excel 当作结构读取
-
-```python
-from langparse import ExcelParser
-from langparse.workbooks import WorkbookIR
-
-result = ExcelParser().parse_result("budget.xlsx")
-workbook = result.structure
-assert isinstance(workbook, WorkbookIR)
-assert workbook.snapshot is not None
-
-first_sheet = workbook.snapshot.sheets[0]
-print(first_sheet.cells["B2"].formula)
-
-for sheet in workbook.sheets:
-    for block in sheet.blocks:
-        print(block.kind, [ref.key for ref in block.source_refs])
-```
-
-工作簿 IR 始终关联回原始 Sheet 和单元格范围。可以从它派生 Markdown 或 chunks，
-同时保留校验和分析所需的事实。
-
-### 使用 CLI
-
-```bash
-langparse parse report.docx --format markdown
-langparse parse budget.xlsx --format json --chunk
-langparse parse docs/ --batch --chunk --metrics --output-dir out
-```
 
 ### 分块
 
@@ -192,20 +235,17 @@ analysis_chunks = ParseService().chunk_result(
     parsed,
     chunk_profile="analysis",
 )
-print(parsed.structure.snapshot.sheets[0].cells["B2"].formula)
+cell = parsed.structure.snapshot.sheets[0].cells.get("B2")
+if cell is not None:
+    print(cell.formula)
 print(parsed.diagnostics.coverage_ratio)
 print([block.kind for block in parsed.structure.sheets[0].blocks])
 print(parsed.diagnostics.source_ref_validity_ratio)
-print(parsed.chunks[0].metadata["chunk_type"])
-print(parsed.chunks[0].metadata["source_ranges"])
-print(analysis_chunks[0].structured_payload.get("records"))
+for chunk in parsed.chunks[:1]:
+    print(chunk.metadata.get("chunk_type"), chunk.metadata.get("source_ranges"))
+for chunk in analysis_chunks[:1]:
+    print((chunk.structured_payload or {}).get("records"))
 
-logical_tables = [
-    block.logical_table
-    for sheet in parsed.structure.sheets
-    for block in sheet.blocks
-    if block.logical_table is not None
-]
 cross_sheet_tables = [
     continuation.logical_table for continuation in parsed.structure.table_continuations
 ]
@@ -531,9 +571,9 @@ batch = BatchParseService().run(
   直接调用 `ExcelParser.parse_result(..., progress_callback=...)` 也能获得这些阶段；
   统一的 `file` 生命周期由 `AutoParser`/`ParseService` 提供。
 - 批处理：`phase="batch"`、`source=""`、`unit="files"`；按实际完成顺序通知，
-  返回结果仍按既有的文件路径排序排列。成功、失败、跳过都计入已完成数量。
+  返回结果仍按既有的文件路径排序排列。成功、部分成功、失败、跳过都计入已完成数量。
   每项处理完毕另发 `batch_item`，包含该文件的 `source` 和
-  `completed`/`failed`/`skipped` 状态，涵盖该项输出写入。
+  `completed`/`partial`/`failed`/`skipped` 状态，涵盖该项输出写入。
   汇总 `completed` 表示批次处理及报告写入结束，逐项结果仍可能失败；异常退出报告
   `failed`。空批次为 0/0，百分比未知。
 

@@ -7,6 +7,13 @@ the pre-release development history.
 
 ## [Unreleased]
 
+- Report partial parses and affected OCR pages on stderr. With `--strict`, write available results and exit 1 on partial output.
+- Support `python -m langparse`, group CLI help, infer JSON for single-file `--output file.json` unless overridden, and reject misplaced batch and chunk options before parsing.
+- Add `iter_logical_tables(result)` with source ranges and merged confirmed continuations by default. Show extra-specific install commands for missing dependencies.
+- Emit batch JSON arrays on stdout and support JSONL. Guard source files and replace each output atomically.
+- Track partial batches and null uncollected metrics. Only reuse verified complete results from the previous report with `--skip-existing`.
+- Export typed records, DataFrames and CSV with optional source ranges via `iter_table_views`.
+
 ## [0.1.3] - 2026-12-27
 
 ### Changed

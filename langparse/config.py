@@ -15,7 +15,7 @@ class Config:
     Priorities:
     1. Runtime kwargs (passed to functions)
     2. Environment variables (LANGPARSE_*)
-    3. Config file (~/.langparse/config.json)
+    3. Config file (LANGPARSE_CONFIG path, else ~/.langparse/config.json)
     4. Defaults
     """
 
@@ -88,14 +88,20 @@ class Config:
         self._load_from_env()
 
     def _load_from_file(self):
-        config_path = Path.home() / ".langparse" / "config.json"
-        if config_path.exists():
-            try:
-                with open(config_path, encoding="utf-8") as f:
-                    user_config = json.load(f)
-                    self._merge_dict(self._config, user_config)
-            except Exception as e:
-                logger.warning("Failed to load config file %s: %s", config_path, e)
+        override = os.environ.get("LANGPARSE_CONFIG")
+        config_path = (
+            Path(override).expanduser() if override else Path.home() / ".langparse" / "config.json"
+        )
+        if not config_path.exists():
+            if override:
+                logger.warning("Config file not found: %s", config_path)
+            return
+        try:
+            with open(config_path, encoding="utf-8") as f:
+                user_config = json.load(f)
+                self._merge_dict(self._config, user_config)
+        except Exception as e:
+            logger.warning("Failed to load config file %s: %s", config_path, e)
 
     def _load_from_env(self):
         for env_key, config_key in self.ENV_MAP.items():

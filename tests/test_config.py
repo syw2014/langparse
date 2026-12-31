@@ -8,6 +8,7 @@ import pytest
 def isolated_langparse_config_env(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     for key in (
+        "LANGPARSE_CONFIG",
         "LANGPARSE_DEFAULT_PDF_ENGINE",
         "LANGPARSE_MINERU_DEVICE",
         "LANGPARSE_MINERU_MODEL_DIR",
@@ -109,6 +110,26 @@ def test_env_enables_mineru_runtime_auto_install(monkeypatch):
     settings = Config()
 
     assert settings.get("engines.mineru.auto_install_runtime") is True
+
+
+def test_langparse_config_env_selects_custom_file(tmp_path, monkeypatch):
+    project = tmp_path / "project.json"
+    project.write_text('{"default_pdf_engine": "paddle"}')
+    monkeypatch.setenv("LANGPARSE_CONFIG", str(project))
+
+    Config = load_config_class()
+    assert Config().get("default_pdf_engine") == "paddle"
+
+
+def test_missing_explicit_config_file_warns(tmp_path, monkeypatch, caplog):
+    missing = tmp_path / "absent.json"
+    monkeypatch.setenv("LANGPARSE_CONFIG", str(missing))
+
+    Config = load_config_class()
+    with caplog.at_level("WARNING"):
+        settings = Config()
+    assert "absent.json" in caplog.text
+    assert settings.get("default_pdf_engine") == "simple"
 
 
 def test_env_configures_external_mineru_vlm_topology(monkeypatch):

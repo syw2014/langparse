@@ -10,6 +10,7 @@ from langparse import __version__, doctor
 from langparse.chunkers.registry import available_chunkers
 from langparse.errors import classify_exception
 from langparse.progress import ProgressEvent
+from langparse.services.batch_inputs import select_inputs
 from langparse.services.batch_service import BatchParseService
 from langparse.services.benchmark_service import BenchmarkService
 from langparse.services.parse_service import ParseService
@@ -65,6 +66,9 @@ def build_parser():
     )
     batch.add_argument(
         "--retries", type=int, help="extra attempts on temporary parse errors (default: 0)"
+    )
+    batch.add_argument(
+        "--list", action="store_true", help="print selected files and exit without parsing"
     )
     batch.add_argument("--output-dir", help="save outputs and reports in this directory")
     batch.add_argument("--max-workers", type=int, help="number of concurrent workers")
@@ -299,6 +303,8 @@ def _run(args, parser) -> int:
         if (args.skip_existing or args.metrics) and not args.output_dir:
             parser.error("--skip-existing and --metrics require --output-dir")
     else:
+        if args.list:
+            parser.error("--list requires --batch")
         if batch_options:
             parser.error("--recursive, --include, --exclude and --retries require --batch")
         if args.output_dir or args.max_workers is not None or args.skip_existing or args.metrics:
@@ -308,6 +314,20 @@ def _run(args, parser) -> int:
             )
         if len(args.inputs) != 1 or Path(args.inputs[0]).is_dir():
             parser.error("Use --batch for directories or multiple inputs.")
+
+    if args.list:
+        paths = select_inputs(
+            args.inputs, args.recursive, args.include, args.exclude, args.output_dir
+        )
+        for path in paths:
+            print(path)
+        if not paths:
+            print(
+                "langparse: no supported input files found. Check filters and --recursive.",
+                file=sys.stderr,
+            )
+            return 1
+        return 0
 
     if args.output:
         validate_destinations(args.inputs, [args.output])

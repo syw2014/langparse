@@ -4,6 +4,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from threading import Lock
 
 from langparse import __version__
 from langparse.chunkers.registry import available_chunkers
@@ -12,6 +13,8 @@ from langparse.progress import ProgressEvent
 from langparse.services.batch_service import BatchParseService
 from langparse.services.benchmark_service import BenchmarkService
 from langparse.services.parse_service import ParseService
+from langparse.services.safe_output import validate_destinations
+from langparse.types import ParsedDocumentResult
 
 
 def build_parser():
@@ -26,69 +29,97 @@ def build_parser():
         "parse",
         help="parse one document or a batch of documents",
     )
-    parse_cmd.add_argument("inputs", nargs="+")
-    parse_cmd.add_argument("--engine", default=None)
-    parse_cmd.add_argument("--device", default=None)
-    parse_cmd.add_argument("--model-dir", default=None)
-    parse_cmd.add_argument("--dtocr-dir", help="Directory of local DT-OCR GGUF files")
-    parse_cmd.add_argument("--dtocr-endpoint", help="Loopback llama-server URL")
-    parse_cmd.add_argument("--ocr-fallback", choices=["dtocr"], help="Review Paddle OCR regions")
-    parse_cmd.add_argument("--download-dir", default=None)
-    parse_cmd.add_argument("--api-url", default=None)
-    parse_cmd.add_argument("--api-host", default=None)
-    parse_cmd.add_argument("--api-port", type=int, default=None)
-    parse_cmd.add_argument("--api-command", default=None)
-    parse_cmd.add_argument("--api-start-timeout", type=float, default=None)
-    parse_cmd.add_argument("--mineru-request-timeout", type=float, default=None)
-    parse_cmd.add_argument("--mineru-backend", default=None)
-    parse_cmd.add_argument("--mineru-server-url", default=None)
+    parse_cmd.usage = "%(prog)s [options] INPUT [INPUT ...]"
+    parse_cmd.add_argument("inputs", nargs="+", help="one file, or files/directories with --batch")
     parse_cmd.add_argument(
-        "--model-policy", choices=["download_if_missing", "require_existing"], default=None
+        "--format",
+        choices=["markdown", "json", "jsonl", "workbook-json"],
+        help="infer .json/.jsonl, otherwise Markdown. Batch JSON on stdout is an array",
     )
-    parse_cmd.add_argument("--model-source", default=None)
-    parse_cmd.add_argument("--auto-install-runtime", action="store_true")
-    parse_cmd.add_argument("--runtime-package", default=None)
-    parse_cmd.add_argument("--format", default="markdown", help="markdown, json, or workbook-json")
-    parse_cmd.add_argument("--batch", action="store_true")
-    parse_cmd.add_argument("--output", default=None)
-    parse_cmd.add_argument("--output-dir", default=None)
-    parse_cmd.add_argument("--max-workers", type=int, default=None)
-    parse_cmd.add_argument("--skip-existing", action="store_true")
-    parse_cmd.add_argument("--metrics", action="store_true")
+    parse_cmd.add_argument("--output", help="write a single result to FILE instead of stdout")
     parse_cmd.add_argument("--progress", action="store_true", help="write progress to stderr")
     parse_cmd.add_argument(
+        "--strict", action="store_true", help="exit 1 after writing any partial results"
+    )
+
+    batch = parse_cmd.add_argument_group("Batch processing")
+    batch.add_argument(
+        "--batch", action="store_true", help="process files or directories (non-recursive)"
+    )
+    batch.add_argument("--output-dir", help="save outputs and reports in this directory")
+    batch.add_argument("--max-workers", type=int, help="number of concurrent workers")
+    batch.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="reuse verified complete results from the previous batch",
+    )
+    batch.add_argument(
+        "--metrics", action="store_true", help="include metrics in reports in --output-dir"
+    )
+
+    chunks = parse_cmd.add_argument_group("Chunking")
+    chunks.add_argument(
         "--chunk",
         action="store_true",
         help="semantically chunk the parsed document and include chunks in the output",
     )
-    parse_cmd.add_argument("--chunk-strategy", choices=available_chunkers(), default=None)
-    parse_cmd.add_argument(
-        "--chunk-size",
-        type=int,
-        default=None,
-        help="strategy size budget (lexical tokens for fixed-token, characters otherwise)",
-    )
-    parse_cmd.add_argument("--chunk-overlap", type=int, default=None)
-    parse_cmd.add_argument(
+    chunks.add_argument(
         "--chunk-profile",
         choices=["retrieval", "analysis"],
-        default="retrieval",
         help="choose retrieval-oriented or analysis-oriented chunks",
     )
-    parse_cmd.add_argument(
+    chunks.add_argument(
+        "--chunk-strategy", choices=available_chunkers(), help="choose a splitting strategy"
+    )
+    chunks.add_argument(
+        "--chunk-size",
+        type=int,
+        help="strategy size budget (lexical tokens for fixed-token, characters otherwise)",
+    )
+    chunks.add_argument("--chunk-overlap", type=int, help="overlap between consecutive chunks")
+
+    workbook = parse_cmd.add_argument_group("Excel model assistance")
+    workbook.add_argument(
         "--model",
         nargs="?",
         const="",
-        default=None,
         help="enable model-assisted parsing (reads OPENAI_MODEL from env if model name omitted)",
     )
-    parse_cmd.add_argument("--base-url", default=None, help="override OPENAI_BASE_URL")
-    parse_cmd.add_argument(
+    workbook.add_argument("--base-url", help="override OPENAI_BASE_URL")
+    workbook.add_argument(
         "--disambiguation",
         choices=["off", "auto", "required"],
-        default=None,
         help="workbook ambiguity resolution mode",
     )
+
+    pdf = parse_cmd.add_argument_group("PDF and OCR")
+    pdf.add_argument("--engine", help="simple (default), paddle, dtocr, deepdoc or mineru")
+    pdf.add_argument("--device", help="inference device, e.g. cpu")
+    pdf.add_argument("--model-dir", help="local model directory")
+    pdf.add_argument(
+        "--model-policy",
+        choices=["download_if_missing", "require_existing"],
+        help="use require_existing to prevent model downloads",
+    )
+    pdf.add_argument("--dtocr-dir", help="Directory of local DT-OCR GGUF files")
+    pdf.add_argument("--dtocr-endpoint", help="Loopback llama-server URL")
+    pdf.add_argument("--ocr-fallback", choices=["dtocr"], help="Review Paddle OCR regions")
+
+    mineru = parse_cmd.add_argument_group("MinerU runtime and API")
+    mineru.add_argument("--download-dir", help="model download directory")
+    mineru.add_argument("--api-url", help="existing API URL")
+    mineru.add_argument("--api-host", help="local API host")
+    mineru.add_argument("--api-port", type=int, help="local API port")
+    mineru.add_argument("--api-command", help="command to start the API")
+    mineru.add_argument("--api-start-timeout", type=float, help="startup timeout in seconds")
+    mineru.add_argument("--mineru-request-timeout", type=float, help="request timeout in seconds")
+    mineru.add_argument("--mineru-backend", help="inference backend")
+    mineru.add_argument("--mineru-server-url", help="backend server URL")
+    mineru.add_argument("--model-source", help="source for model downloads")
+    mineru.add_argument(
+        "--auto-install-runtime", action="store_true", help="allow runtime installation"
+    )
+    mineru.add_argument("--runtime-package", help="package to install for the local runtime")
 
     benchmark_cmd = subparsers.add_parser(
         "benchmark",
@@ -225,6 +256,30 @@ def _run(args, parser) -> int:
     if args.command != "parse":
         parser.error(f"Unsupported command: {args.command}")
 
+    if args.batch:
+        if args.output:
+            parser.error("--batch uses --output-dir instead of --output")
+        if args.max_workers is not None and args.max_workers < 1:
+            parser.error("--max-workers must be at least 1")
+        if (args.skip_existing or args.metrics) and not args.output_dir:
+            parser.error("--skip-existing and --metrics require --output-dir")
+    else:
+        if args.output_dir or args.max_workers is not None or args.skip_existing or args.metrics:
+            parser.error(
+                "--output-dir, --max-workers, --skip-existing and --metrics require --batch. "
+                "Use --output FILE for one file."
+            )
+        if len(args.inputs) != 1 or Path(args.inputs[0]).is_dir():
+            parser.error("Use --batch for directories or multiple inputs.")
+
+    if args.output:
+        validate_destinations(args.inputs, [args.output])
+    if args.format is None:
+        suffix = Path(args.output).suffix.lower() if args.output else ""
+        args.format = {".json": "json", ".jsonl": "jsonl"}.get(suffix, "markdown")
+    if args.chunk_profile and not args.chunk:
+        parser.error("--chunk-profile requires --chunk")
+
     service = ParseService()
     engine_name = args.engine or "simple"
     disambiguation_mode = args.disambiguation or ("auto" if args.model is not None else None)
@@ -263,7 +318,7 @@ def _run(args, parser) -> int:
         }.items()
         if value is not None and value is not False
     }
-    chunk_kwargs = {"chunk_profile": args.chunk_profile} if args.chunk else {}
+    chunk_kwargs = {"chunk_profile": args.chunk_profile or "retrieval"} if args.chunk else {}
     if any(
         value is not None for value in (args.chunk_strategy, args.chunk_size, args.chunk_overlap)
     ):
@@ -281,6 +336,31 @@ def _run(args, parser) -> int:
     if args.progress:
         parse_kwargs["progress_callback"] = _print_progress
 
+    incomplete = False
+    warning_lock = Lock()
+
+    def report_result(parsed: ParsedDocumentResult) -> None:
+        nonlocal incomplete
+        diagnostics = parsed.diagnostics
+        if not diagnostics or diagnostics.status not in {"partial", "failed"}:
+            return
+        details = diagnostics.errors + diagnostics.unsupported_features
+        issues = parsed.metadata.get("ocr_issues", {})
+        if issues:
+            reasons = ", ".join(sorted(set(issues.values())))
+            details.insert(0, f"OCR issues on pages {sorted(issues)}: {reasons}.")
+            if "unavailable" in issues.values():
+                details.insert(1, "Install OCR with pip install 'langparse[ocr]'.")
+        else:
+            details.extend(diagnostics.warnings)
+        message = " ".join(details[:3]) if details else "See --format json for diagnostics."
+        with warning_lock:
+            print(f"langparse: {parsed.source!r}: {diagnostics.status}: {message}", file=sys.stderr)
+            if args.strict or diagnostics.status == "failed":
+                incomplete = True
+
+    parse_kwargs["result_callback"] = report_result
+
     if args.batch:
         # One implementation regardless of flags. Without --output-dir the run
         # renders to memory and prints; with it, outputs and reports are written.
@@ -296,17 +376,21 @@ def _run(args, parser) -> int:
             **chunk_kwargs,
             **parse_kwargs,
         )
-        for rendered in result.rendered_outputs:
-            print(rendered)
+        if args.output_dir is None and args.format in {"json", "workbook-json"}:
+            print("[" + ",\n".join(result.rendered_outputs) + "]")
+        else:
+            for rendered in result.rendered_outputs:
+                print(rendered)
+        if result.summary.get("total_files") == 0:
+            print(
+                "langparse: no supported input files found (directories are non-recursive)",
+                file=sys.stderr,
+            )
+            return 1
         for item in result.items:
             if item.status == "failed":
                 print(f"langparse: {item.source!r}: {item.error_message}", file=sys.stderr)
-        return 1 if result.failed_count else 0
-
-    if len(args.inputs) != 1:
-        parser.error(
-            "Single parse mode accepts exactly one input. Use --batch for multiple inputs."
-        )
+        return 1 if result.failed_count or incomplete else 0
 
     rendered = service.parse_output(
         args.inputs[0],
@@ -322,7 +406,7 @@ def _run(args, parser) -> int:
     else:
         print(rendered)
 
-    return 0
+    return int(incomplete)
 
 
 def _print_progress(event: ProgressEvent) -> None:

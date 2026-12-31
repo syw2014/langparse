@@ -241,7 +241,9 @@ def test_cli_main_single_parse_delegates_to_service(monkeypatch):
     calls = []
 
     class FakeService:
-        def parse_output(self, file_path, engine_name="simple", fmt="markdown", **kwargs):
+        def parse_output(
+            self, file_path, engine_name="simple", fmt="markdown", result_callback=None, **kwargs
+        ):
             calls.append(("parse_output", file_path, engine_name, fmt, kwargs))
             return "rendered"
 
@@ -277,7 +279,9 @@ def test_cli_single_parse_forwards_profile_only_as_chunk_option(monkeypatch):
     calls = []
 
     class FakeService:
-        def parse_output(self, file_path, engine_name="simple", fmt="markdown", **kwargs):
+        def parse_output(
+            self, file_path, engine_name="simple", fmt="markdown", result_callback=None, **kwargs
+        ):
             calls.append((file_path, engine_name, fmt, kwargs))
             return "rendered"
 
@@ -298,7 +302,9 @@ def test_cli_main_single_parse_passes_mineru_api_kwargs(monkeypatch):
     calls = []
 
     class FakeService:
-        def parse_output(self, file_path, engine_name="simple", fmt="markdown", **kwargs):
+        def parse_output(
+            self, file_path, engine_name="simple", fmt="markdown", result_callback=None, **kwargs
+        ):
             calls.append(("parse_output", file_path, engine_name, fmt, kwargs))
             return "rendered"
 
@@ -454,6 +460,7 @@ def test_cli_main_batch_metrics_delegates_to_batch_service(monkeypatch):
             fmt="markdown",
             max_workers=None,
             skip_existing=False,
+            result_callback=None,
             **kwargs,
         ):
             calls.append((inputs, engine_name, output_dir, fmt, max_workers, skip_existing, kwargs))
@@ -626,3 +633,37 @@ def test_pdf_page_gap_fails_single_and_batch_exports(tmp_path, monkeypatch, caps
     captured = capsys.readouterr()
     assert "missing=[2]" in captured.err
     assert captured.out.strip() == "successful"
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("strict", [False, True])
+def test_partial_ocr_reports_pages_without_polluting_output(
+    tmp_path, monkeypatch, capsys, batch, strict
+):
+    from langparse.core.engine import PageResult
+
+    class Engine:
+        def process(self, file_path, **kwargs):
+            yield PageResult(page_number=1, markdown_content="body")
+            yield PageResult(
+                page_number=2, markdown_content="watermark", metadata={"ocr_issue": "unavailable"}
+            )
+
+    path = tmp_path / "scan.pdf"
+    path.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr("langparse.services.parse_service.source_page_count", lambda _: 2)
+    monkeypatch.setattr(ParseService, "_create_engine", lambda *a, **kw: Engine())
+    monkeypatch.setattr(ParseService, "create_engine", lambda *a, **kw: Engine())
+    args = ["parse", str(path)]
+    if batch:
+        args.extend(["--batch", "--output-dir", str(tmp_path / "out")])
+    if strict:
+        args.append("--strict")
+    assert main(args) == int(strict)
+    captured = capsys.readouterr()
+    assert "scan.pdf" in captured.err and "partial" in captured.err
+    assert "pages [2]" in captured.err and "pip install 'langparse[ocr]'" in captured.err
+    if batch:
+        assert (tmp_path / "out" / "scan.md").read_text() == "body\nwatermark"
+    else:
+        assert captured.out == "body\nwatermark\n"

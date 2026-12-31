@@ -60,6 +60,19 @@ def test_dtocr_checks_both_model_sets_without_starting_server(monkeypatch, tmp_p
     assert inspect(capsys, *args)[0] == 1
 
 
+def test_pdf_check_guides_scanned_pdf_setup(monkeypatch, capsys):
+    monkeypatch.setattr(
+        doctor, "find_spec", lambda name: object() if name == "pdfplumber" else None
+    )
+    code, checks = inspect(capsys, "--format", "pdf")
+    assert code == 0
+    assert 'pip install "langparse[ocr]"' in str(checks[0]["notes"])
+    monkeypatch.setattr(doctor, "find_spec", lambda _: object())
+    code, checks = inspect(capsys, "--format", "pdf")
+    assert code == 0
+    assert "ocr, paddle, deepdoc" in str(checks[0]["notes"])
+
+
 def test_remote_mineru_needs_no_local_install_and_redacts_url(monkeypatch, capsys):
     monkeypatch.setattr(
         doctor.settings, "resolve_engine_config", lambda *_: {"api_url": "https://secret.invalid"}

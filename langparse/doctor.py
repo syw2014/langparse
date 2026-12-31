@@ -119,6 +119,22 @@ def _check(name, args):
     if missing:
         extra = "excel" if key in ("csv", "xlsx", "xls") else key
         issues.append(f'Missing {", ".join(missing)}. Run pip install "langparse[{extra}]".')
+    if name == "pdf":
+        options = [
+            label
+            for label in ("ocr", "paddle", "deepdoc")
+            if all(find_spec(module) is not None for module in _MODULES[label].split())
+        ]
+        if options:
+            notes.append(
+                f"Scanned-PDF support installed: {', '.join(options)}. "
+                "Check engine models with doctor --engine NAME."
+            )
+        else:
+            notes.append(
+                'Scanned PDFs need OCR: pip install "langparse[ocr]" (lightweight), '
+                "or [paddle]/[deepdoc] for layout and table structure."
+            )
     if name in _ENGINES:
         try:
             _local_models(name, args, issues, notes)

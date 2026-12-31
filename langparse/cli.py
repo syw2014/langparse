@@ -6,7 +6,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from langparse import __version__, doctor
+from langparse import __version__, completion, doctor
 from langparse.chunkers.registry import available_chunkers
 from langparse.errors import classify_exception
 from langparse.progress import ProgressEvent
@@ -27,6 +27,7 @@ def build_parser():
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     doctor.add_parser(subparsers)
+    completion.add_parser(subparsers)
     parse_cmd = subparsers.add_parser(
         "parse",
         help="parse one document or a batch of documents",
@@ -221,6 +222,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _run(args, parser) -> int:
     if args.command == "doctor":
         return doctor.run(args)
+
+    if args.command == "completion":
+        return completion.run(args)
 
     if args.command in ("benchmark-workbook-quality", "eval-workbook"):
         from langparse.services.workbook_quality_benchmark import (

@@ -172,6 +172,7 @@ Repeat `--include` and `--exclude` as needed. Patterns with a slash match relati
 basenames. Exclusions win. The default is zero retries. This example allows two extra attempts on
 timeouts, connection errors and selected transient HTTP failures during parsing. A remote request can
 be sent again. Each report item includes `attempts` and the `quality` summary for generated output.
+Add `--list` to print the selected files and exit without parsing.
 
 ### Other extras
 
@@ -179,6 +180,19 @@ Install `langparse[excel,model]` for optional model assistance or `langparse[dee
 Calling an existing remote MinerU API needs only the core package. Install
 `langparse[mineru]` only when this Python environment must provide and start a
 local `mineru-api` orchestrator.
+
+### Configuration file
+
+Settings resolve in order: runtime arguments, `LANGPARSE_*` environment variables, a JSON config
+file, then defaults. The file lives at `~/.langparse/config.json`; set `LANGPARSE_CONFIG` to point
+at a project-specific file instead. A missing explicit file logs a warning and keeps defaults.
+
+```json
+{
+  "default_pdf_engine": "paddle",
+  "engines": {"paddle": {"model_dir": "./models", "model_policy": "require_existing"}}
+}
+```
 
 ## Parsing progress
 

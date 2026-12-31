@@ -161,12 +161,26 @@ langparse parse docs/ --batch --recursive --include '*.pdf' --include '*.xlsx' -
 不含斜线时匹配文件名，含斜线时匹配相对路径，排除优先。`--retries` 默认为 0，示例最多额外尝试两次，
 仅适用于解析时的超时、连接异常和部分临时 HTTP 错误。远端解析可能再次发出请求。
 单项报告中的 `attempts` 记录实际解析次数，`quality` 保存已输出文档的质量摘要。
+加上 `--list` 只打印选中的文件，不执行解析。
 
 ### 更多可选依赖
 
 用 `langparse[excel,model]` 启用可选的模型消歧依赖，用 `langparse[deepdoc]` 安装 DeepDoc。
 连接已有远程 MinerU API 只需要核心包。只有需要当前 Python 环境提供并启动本地
 `mineru-api` 编排服务时，才安装 `langparse[mineru]`。
+
+### 配置文件
+
+配置按优先级生效：运行时参数、`LANGPARSE_*` 环境变量、JSON 配置文件、默认值。
+配置文件默认位于 `~/.langparse/config.json`；设置 `LANGPARSE_CONFIG` 可改用项目级文件。
+显式指定的文件不存在时会记录警告并保持默认值。
+
+```json
+{
+  "default_pdf_engine": "paddle",
+  "engines": {"paddle": {"model_dir": "./models", "model_policy": "require_existing"}}
+}
+```
 
 ## 项目状态
 

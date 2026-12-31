@@ -15,6 +15,8 @@ the pre-release development history.
 - Export typed records, DataFrames and CSV with optional source ranges via `iter_table_views`.
 - Add offline `langparse doctor` checks, `result.summary()` and CLI `--summary` diagnostics.
 - Support recursive batch selection, include/exclude globs and opt-in transient retries. Report quality and attempt counts.
+- Preview batch selection with `--list`, get scanned-PDF install guidance from `doctor`, and select a custom config file via `LANGPARSE_CONFIG`.
+- Classify unsupported-format and engine-unavailable errors by exception type. Quoted document text mentioning a timeout no longer triggers retry classification.
 
 ## [0.1.3] - 2026-12-27
 

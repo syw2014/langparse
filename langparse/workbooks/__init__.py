@@ -7,6 +7,7 @@ a caller actually selects Excel functionality.
 
 from importlib import import_module
 
+from langparse.workbooks.queries import iter_logical_tables
 from langparse.workbooks.types import (
     CandidateRegion,
     CellSnapshot,
@@ -31,6 +32,7 @@ from langparse.workbooks.types import (
     WorkbookSnapshot,
     stable_id,
 )
+from langparse.workbooks.views import TableRowView, TableView, iter_table_views
 
 _LAZY_EXPORTS = {
     "WorkbookBundle": ("langparse.workbooks.bundle", "WorkbookBundle"),
@@ -97,6 +99,10 @@ __all__ = [
     "interpret_form_block",
     "interpret_matrix_block",
     "interpret_text_block",
+    "iter_logical_tables",
+    "TableView",
+    "TableRowView",
+    "iter_table_views",
     "render_workbook_markdown",
     "stable_id",
     "validate_workbook_source_refs",

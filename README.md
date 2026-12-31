@@ -70,6 +70,24 @@ For scans, inspect `result.diagnostics.status` and `result.metadata.get("ocr_iss
 > the current source tree. Run `python -m pip install -e ".[excel,docx,ocr]"` at the repository root,
 > adjusting extras as needed. DT-OCR also requires [local setup](docs/DT_OCR_CPU_2026-12-30.md#使用方法).
 
+### Offline checks and document quality
+
+Run these commands from an installation of the current source tree. The overview lists all checks.
+Select a format or engine to exit 1 when required modules or local models are missing.
+Discovery checks local modules and files only. It never downloads models, runs inference or contacts remote services.
+
+```bash
+langparse doctor
+langparse doctor --format ocr --json
+langparse doctor --engine paddle --model-dir ./models
+langparse parse scan.pdf --summary --strict --output scan.json
+```
+
+Call `result.summary()` for a Python dictionary. The CLI writes the same fields as JSON to stderr
+with `--summary`, keeping document output separate. Inspect `status`, `ocr_issues` and `suggestions`
+for scans. Excel's `logical_table_count` counts confirmed continuations once. Unknown page counts
+and unmeasured coverage are `null`.
+
 ### Use the CLI
 
 ```bash
@@ -136,7 +154,7 @@ langparse parse docs/ --batch --output-dir out --skip-existing --metrics
 ```
 
 On batch stdout, `json` and `workbook-json` produce arrays. JSONL emits one document per line.
-Directories are non-recursive. The CLI warns and exits 1 if no files match. Input collisions are
+Directory scans are shallow by default. The CLI warns and exits 1 if no files match. Input collisions are
 rejected before writing and each output is replaced atomically.
 
 With `--output-dir`, each document gets a file. The report `batch-results.jsonl` records
@@ -144,6 +162,16 @@ With `--output-dir`, each document gets a file. The report `batch-results.jsonl`
 are `null`. The `--skip-existing` flag checks input content, options, LangParse version and output
 content against the last report. Missing records, partial results and edited outputs trigger a new
 parse. Omit the flag to refresh after replacing model files at the same path.
+
+```bash
+langparse parse docs/ --batch --recursive --include '*.pdf' --include '*.xlsx' --exclude 'archive/**' --retries 2 --output-dir out
+```
+
+Use `--recursive` to descend into subdirectories, skipping nested output directories and directory symlinks.
+Repeat `--include` and `--exclude` as needed. Patterns with a slash match relative paths, others match
+basenames. Exclusions win. The default is zero retries. This example allows two extra attempts on
+timeouts, connection errors and selected transient HTTP failures during parsing. A remote request can
+be sent again. Each report item includes `attempts` and the `quality` summary for generated output.
 
 ### Other extras
 

@@ -13,6 +13,8 @@ the pre-release development history.
 - Emit batch JSON arrays on stdout and support JSONL. Guard source files and replace each output atomically.
 - Track partial batches and null uncollected metrics. Only reuse verified complete results from the previous report with `--skip-existing`.
 - Export typed records, DataFrames and CSV with optional source ranges via `iter_table_views`.
+- Add offline `langparse doctor` checks, `result.summary()` and CLI `--summary` diagnostics.
+- Support recursive batch selection, include/exclude globs and opt-in transient retries. Report quality and attempt counts.
 
 ## [0.1.3] - 2026-12-27
 

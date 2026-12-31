@@ -67,6 +67,22 @@ with TemporaryDirectory() as folder:
 > 以下的 `--strict`、输出格式推断、`iter_logical_tables`、`iter_table_views`、批处理改进和 DT-OCR 属于当前源码。
 > 使用这些功能请在仓库根目录执行 `python -m pip install -e ".[excel,docx,ocr]"`，按需调整依赖。DT-OCR 另需[本地运行环境](docs/DT_OCR_CPU_2026-12-30.md#使用方法)。
 
+### 离线检查环境与解析质量
+
+在当前源码环境中运行以下命令。默认列出全部检查项，指定格式或引擎后，缺少对应模块或本地模型时返回 1。
+检查只读取本地模块和文件信息，不下载模型、不运行推理、不连接远端服务。
+
+```bash
+langparse doctor
+langparse doctor --format ocr --json
+langparse doctor --engine paddle --model-dir ./models
+langparse parse scan.pdf --summary --strict --output scan.json
+```
+
+Python 用 `result.summary()` 读取字典。CLI 的 `--summary` 将相同内容以 JSON 写到标准错误，
+正文保持原格式。查看 `status`、`ocr_issues` 和 `suggestions` 可定位扫描件问题。
+Excel 的 `logical_table_count` 按合并续表后的逻辑表计数。无法确定的页数和未测覆盖率返回 `null`。
+
 ### 使用 CLI
 
 ```bash
@@ -130,12 +146,21 @@ langparse parse docs/ --batch --output-dir out --skip-existing --metrics
 ```
 
 批量输出到终端时，`json` 和 `workbook-json` 返回数组，`jsonl` 每行一个文档。
-目录只读取当前层，未匹配文件时 CLI 提示并返回 1。单文件和批量解析都会检查源文件冲突，每个文件单独原子写入。
+目录默认只读取当前层，未匹配文件时 CLI 提示并返回 1。单文件和批量解析都会检查源文件冲突，每个文件单独原子写入。
 
 使用 `--output-dir` 时，每份文档单独保存。`batch-results.jsonl` 逐项记录 `success`、
 `partial`、`failed` 或 `skipped`，`batch-summary.json` 按状态计数。未收集的指标为 `null`。
 `--skip-existing` 依据上一次报告核验源文件内容、参数、LangParse 版本和输出内容。
 缺少有效记录、上次结果不完整或输出被修改时会重新解析。更换同路径的模型文件后，去掉该选项强制刷新。
+
+```bash
+langparse parse docs/ --batch --recursive --include '*.pdf' --include '*.xlsx' --exclude 'archive/**' --retries 2 --output-dir out
+```
+
+`--recursive` 遍历子目录，跳过嵌套的输出目录和目录软链接。`--include` 和 `--exclude` 可重复使用，
+不含斜线时匹配文件名，含斜线时匹配相对路径，排除优先。`--retries` 默认为 0，示例最多额外尝试两次，
+仅适用于解析时的超时、连接异常和部分临时 HTTP 错误。远端解析可能再次发出请求。
+单项报告中的 `attempts` 记录实际解析次数，`quality` 保存已输出文档的质量摘要。
 
 ### 更多可选依赖
 

@@ -5,15 +5,19 @@ from collections.abc import Iterable
 from pathlib import Path
 
 
+def _suffix(fmt: str) -> str:
+    return {"markdown": ".md", "jsonl": ".jsonl"}.get(fmt, ".json")
+
+
 def output_filename(source, fmt: str) -> str:
-    suffix = ".md" if fmt == "markdown" else ".json"
+    suffix = _suffix(fmt)
     return f"{Path(source).stem}{suffix}"
 
 
 def extension_tagged_filename(source, fmt: str) -> str:
     """``report.docx`` -> ``report-docx.md``, to tell same-stem siblings apart."""
     source_path = Path(source)
-    suffix = ".md" if fmt == "markdown" else ".json"
+    suffix = _suffix(fmt)
     source_kind = source_path.suffix.lower().lstrip(".")
     stem = f"{source_path.stem}-{source_kind}" if source_kind else source_path.stem
     return f"{stem}{suffix}"
@@ -42,7 +46,8 @@ def resolve_output_path(
     def with_prefix(width: int) -> Path:
         return Path(*parent_parts[-width:]) / filename if width else Path(filename)
 
-    if source_path.is_absolute():
+    if source_path.is_absolute() or ".." in parent_parts:
+        parent_parts = [part for part in parent_parts if part != ".."]
         widths: Iterable[int] = range(0, len(parent_parts) + 1)
     else:
         widths = [len(parent_parts), *range(1, len(parent_parts)), 0]

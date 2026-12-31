@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict
 from pathlib import Path
 
@@ -33,6 +33,7 @@ from langparse.services.output_paths import (
     resolve_output_path,
     resolve_output_paths,
 )
+from langparse.services.safe_output import atomic_write_text, validate_destinations
 from langparse.types import (
     Chunk,
     Document,
@@ -115,11 +116,16 @@ class ParseService:
             from langparse.workbooks.bundle import WorkbookBundle
 
             return WorkbookBundle.from_result(parsed).to_json()
-        if fmt == "json":
+        if fmt in {"json", "jsonl"}:
             payload = asdict(parsed)
             if chunks is not None:
                 payload["chunks"] = [asdict(chunk) for chunk in chunks]
-            return json.dumps(payload, ensure_ascii=False, indent=2, default=_json_scalar)
+            return json.dumps(
+                payload,
+                ensure_ascii=False,
+                indent=2 if fmt == "json" else None,
+                default=_json_scalar,
+            )
         raise ValueError(f"Unsupported output format: {fmt}")
 
     def parse_output(
@@ -133,6 +139,7 @@ class ParseService:
         chunk_strategy: str | None = None,
         chunk_options: dict | None = None,
         workbook_disambiguation: WorkbookDisambiguation | None = None,
+        result_callback: Callable[[ParsedDocumentResult], None] | None = None,
         **kwargs,
     ) -> str:
         parsed = self.parse_result(
@@ -147,6 +154,8 @@ class ParseService:
             **kwargs,
         )
         require_complete_pages(parsed)
+        if result_callback is not None:
+            result_callback(parsed)
         return self.render_output(parsed, fmt, chunks=parsed.chunks if chunk else None)
 
     def parse_batch_outputs(
@@ -201,10 +210,7 @@ class ParseService:
         return outputs
 
     def write_output(self, content: str, output_path) -> Path:
-        destination = Path(output_path)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        destination.write_text(content, encoding="utf-8")
-        return destination
+        return atomic_write_text(output_path, content)
 
     def write_batch_outputs(self, outputs, output_dir, fmt: str) -> list[Path]:
         output_dir = Path(output_dir)
@@ -215,6 +221,10 @@ class ParseService:
         # the same way BatchParseService groups them.
         relative_paths = resolve_output_paths([source for source, _ in outputs], fmt)
 
+        validate_destinations(
+            [source for source, _ in outputs],
+            [output_dir / relative for relative in relative_paths],
+        )
         written_paths = []
         for (_, content), relative in zip(outputs, relative_paths, strict=True):
             destination = output_dir / relative

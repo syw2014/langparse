@@ -95,3 +95,9 @@ class ParsedDocumentResult:
     structure: ParsedStructure | None = None
     chunks: list[Chunk] = field(default_factory=list)
     diagnostics: ParseDiagnostics | None = None
+
+    def summary(self) -> StructuredData:
+        """Return JSON-ready counts, measured coverage and actionable diagnostics."""
+        from langparse.summary import summarize
+
+        return summarize(self)

@@ -111,6 +111,32 @@ def test_benchmark_fidelity_drops_when_content_is_missing(tmp_path):
     assert report["results"][0]["fidelity"]["text_similarity"] < 1.0
 
 
+def test_partial_outputs_count_separately_and_still_affect_fidelity(tmp_path):
+    partial = tmp_path / "partial.md"
+    partial.write_text("first")
+    reference = tmp_path / "reference.md"
+    reference.write_text("first second third")
+
+    class PartialBatch(StubBatchService):
+        def run(self, *args, **kwargs):
+            batch = super().run(*args, **kwargs)
+            batch.items[0].status = "partial"
+            batch.items[0].output_path = str(partial)
+            return batch
+
+    manifest = tmp_path / "m.json"
+    sample = {"id": "scan", "path": "scan.pdf", "expected_markdown": str(reference)}
+    manifest.write_text(json.dumps({"samples": [sample]}))
+    report = BenchmarkService(batch_service=PartialBatch()).run(
+        manifest, output_dir=tmp_path / "reports", fmt="markdown"
+    )
+    summary = report["summary"]
+    assert summary["partial_count"] == 1
+    assert summary["partial_samples"] == ["scan"]
+    assert summary["success_count"] == summary["failed_count"] == 0
+    assert summary["mean_text_similarity"] < 1
+
+
 def test_benchmark_scores_tables_with_teds(tmp_path):
     source = tmp_path / "t.csv"
     source.write_text("A,B\n1,2\n", encoding="utf-8")

@@ -188,7 +188,7 @@ def test_batch_service_keeps_same_stem_sources_in_separate_outputs(tmp_path):
     assert result.success_count == 2
 
 
-def test_batch_service_skip_existing_marks_item_skipped(tmp_path):
+def test_batch_service_skip_existing_rebuilds_unverified_output(tmp_path):
     pdf = tmp_path / "a.pdf"
     pdf.write_text("x", encoding="utf-8")
     output_dir = tmp_path / "out"
@@ -204,8 +204,8 @@ def test_batch_service_skip_existing_marks_item_skipped(tmp_path):
         skip_existing=True,
     )
 
-    assert result.skipped_count == 1
-    assert parse_service.calls == []
+    assert result.success_count == 1
+    assert (output_dir / "a.md").read_text() == "Hello"
 
 
 def test_batch_service_does_not_forward_collect_metrics_to_parser(tmp_path):

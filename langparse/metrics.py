@@ -50,6 +50,8 @@ class BatchItemResult:
     engine: str | None = None
     started_at: str | None = None
     finished_at: str | None = None
+    cache_key: str | None = None
+    output_digest: str | None = None
 
 
 @dataclass
@@ -68,6 +70,10 @@ class BatchRunResult:
     @property
     def success_count(self) -> int:
         return sum(1 for item in self.items if item.status == "success")
+
+    @property
+    def partial_count(self) -> int:
+        return sum(1 for item in self.items if item.status == "partial")
 
     @property
     def failed_count(self) -> int:

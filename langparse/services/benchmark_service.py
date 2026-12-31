@@ -82,7 +82,7 @@ class BenchmarkService:
         expected_tables = sample.get("expected_tables")
         if not expected_markdown and expected_tables is None:
             return None
-        if item.status != "success" or not item.output_path:
+        if item.status not in {"success", "partial"} or not item.output_path:
             return None
 
         actual_markdown, actual_tables = self._load_output(item.output_path)
@@ -160,9 +160,11 @@ class BenchmarkService:
         return {
             "total_samples": len(rows),
             "success_count": sum(1 for row in rows if row["status"] == "success"),
+            "partial_count": sum(1 for row in rows if row["status"] == "partial"),
             "failed_count": sum(1 for row in rows if row["status"] == "failed"),
             "quality_passed_count": sum(1 for row in quality_rows if row["quality"]["passed"]),
             "quality_failed_count": sum(1 for row in quality_rows if not row["quality"]["passed"]),
+            "partial_samples": [row["id"] for row in rows if row["status"] == "partial"],
             "failed_samples": [row["id"] for row in rows if row["status"] == "failed"],
             "quality_failed_samples": [
                 row["id"] for row in quality_rows if not row["quality"]["passed"]

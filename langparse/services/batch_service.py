@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import time
@@ -15,8 +16,10 @@ from langparse.errors import classify_exception
 from langparse.metrics import BatchItemResult, BatchRunResult, collect_parse_metrics
 from langparse.parsers.registry import is_supported
 from langparse.progress import ProgressCallback, ProgressReporter
+from langparse.services.incremental import digest_file, input_key, options_digest, previous_outputs
 from langparse.services.output_paths import resolve_output_paths
 from langparse.services.parse_service import ParseService
+from langparse.services.safe_output import atomic_write_text, validate_destinations
 from langparse.workbooks.modeling import WorkbookDisambiguation
 
 
@@ -117,6 +120,24 @@ class BatchParseService:
             for relative in resolve_output_paths(paths, fmt)
         ]
 
+        previous = {}
+        signature = None
+        if output_dir is not None:
+            report = output_dir / "batch-results.jsonl"
+            validate_destinations(paths, [*output_paths, report, output_dir / "batch-summary.json"])
+            if skip_existing:
+                previous = previous_outputs(report)
+            signature = options_digest(
+                engine_name,
+                kwargs,
+                fmt=fmt,
+                chunk=chunk,
+                chunk_profile=chunk_profile,
+                workbook_disambiguation=workbook_disambiguation,
+                model=model,
+                base_url=base_url,
+            )
+
         engine_kwargs = {
             k: v
             for k, v in kwargs.items()
@@ -129,6 +150,7 @@ class BatchParseService:
                 "disambiguation",
                 "chunk_strategy",
                 "chunk_options",
+                "result_callback",
             )
         }
         engine = self.parse_service.create_engine(engine_name, **engine_kwargs)
@@ -142,7 +164,8 @@ class BatchParseService:
                 engine_name,
                 engine,
                 fmt,
-                skip_existing,
+                previous,
+                signature,
                 fail_fast,
                 collect_metrics,
                 chunk,
@@ -161,9 +184,7 @@ class BatchParseService:
             state = "failed"
             try:
                 result = self._run_one(*args, **kwargs)
-                state = {"success": "completed", "failed": "failed", "skipped": "skipped"}[
-                    result[0].status
-                ]
+                state = "completed" if result[0].status == "success" else result[0].status
                 return result
             finally:
                 with completion_lock:
@@ -190,7 +211,7 @@ class BatchParseService:
             summary=self._build_summary(items),
             rendered_outputs=[text for _, text in results if text is not None],
         )
-        if output_dir is not None:
+        if output_dir is not None and items:
             self._write_jsonl(output_dir / "batch-results.jsonl", items)
             self._write_json(output_dir / "batch-summary.json", result.summary)
         reporter.emit("batch", state="completed", unit="files", **counts)
@@ -219,7 +240,8 @@ class BatchParseService:
         engine_name: str,
         engine,
         fmt: str,
-        skip_existing: bool,
+        previous: dict[str, str],
+        signature: str | None,
         fail_fast: bool,
         collect_metrics: bool,
         chunk: bool,
@@ -228,25 +250,33 @@ class BatchParseService:
         model: str | None,
         api_key: str | None,
         base_url: str | None,
+        result_callback=None,
         **kwargs,
     ) -> tuple[BatchItemResult, str | None]:
         """Return the report item and, when nothing was written, the rendered text."""
         started_at = self._utc_now()
-        if skip_existing and output_path is not None and output_path.exists():
-            return (
-                BatchItemResult(
-                    source=str(path),
-                    status="skipped",
-                    output_path=str(output_path),
-                    engine=engine_name,
-                    started_at=started_at,
-                    finished_at=self._utc_now(),
-                ),
-                None,
-            )
-
         start = time.perf_counter()
         try:
+            key = input_key(path, signature)
+            if (
+                key in previous
+                and output_path is not None
+                and output_path.is_file()
+                and digest_file(output_path) == previous[key]
+            ):
+                return (
+                    BatchItemResult(
+                        source=str(path),
+                        status="skipped",
+                        output_path=str(output_path),
+                        cache_key=key,
+                        output_digest=previous[key],
+                        engine=engine_name,
+                        started_at=started_at,
+                        finished_at=self._utc_now(),
+                    ),
+                    None,
+                )
             workbook_model_kwargs = {
                 key: value
                 for key, value in {
@@ -267,11 +297,16 @@ class BatchParseService:
                 **kwargs,
             )
             require_complete_pages(parsed)
+            diagnostics = parsed.diagnostics
+            if diagnostics and diagnostics.status == "failed":
+                raise ValueError("; ".join(diagnostics.errors) or "Document diagnostics failed")
+            status = "partial" if diagnostics and diagnostics.status == "partial" else "success"
+            if result_callback is not None:
+                result_callback(parsed)
             chunks = parsed.chunks if chunk else None
             rendered = self.parse_service.render_output(parsed, fmt, chunks=chunks)
             if output_path is not None:
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_text(rendered, encoding="utf-8")
+                atomic_write_text(output_path, rendered)
             elapsed = time.perf_counter() - start
             metrics = (
                 collect_parse_metrics(parsed, elapsed, chunks=chunks) if collect_metrics else None
@@ -279,7 +314,11 @@ class BatchParseService:
             return (
                 BatchItemResult(
                     source=str(path),
-                    status="success",
+                    status=status,
+                    cache_key=key if status == "success" else None,
+                    output_digest=hashlib.sha256(rendered.encode()).hexdigest()
+                    if key and status == "success"
+                    else None,
                     output_path=str(output_path) if output_path is not None else None,
                     metrics=metrics,
                     engine=engine_name,
@@ -306,30 +345,31 @@ class BatchParseService:
         )
 
     def _build_summary(self, items: list[BatchItemResult]) -> dict:
-        total_pages = sum((item.metrics.page_count if item.metrics else 0) for item in items)
-        total_elapsed = sum(
-            (item.metrics.elapsed_seconds if item.metrics else 0.0) for item in items
-        )
+        measured = [item.metrics for item in items if item.metrics is not None]
+        total_pages = sum(metrics.page_count for metrics in measured)
+        total_elapsed = sum(metrics.elapsed_seconds for metrics in measured)
         return {
             "total_files": len(items),
             "success_count": sum(1 for item in items if item.status == "success"),
+            "partial_count": sum(1 for item in items if item.status == "partial"),
             "failed_count": sum(1 for item in items if item.status == "failed"),
             "skipped_count": sum(1 for item in items if item.status == "skipped"),
-            "total_pages": total_pages,
-            "total_elapsed_seconds": round(total_elapsed, 4),
+            "total_pages": total_pages if measured else None,
+            "total_elapsed_seconds": round(total_elapsed, 4) if measured else None,
             "average_pages_per_second": round(total_pages / total_elapsed, 4)
             if total_elapsed > 0
-            else 0.0,
+            else None,
+            "partial_sources": [item.source for item in items if item.status == "partial"],
             "failed_sources": [item.source for item in items if item.status == "failed"],
         }
 
     def _write_jsonl(self, path: Path, items: list[BatchItemResult]) -> None:
-        with path.open("w", encoding="utf-8") as handle:
-            for item in items:
-                handle.write(json.dumps(asdict(item), ensure_ascii=False) + "\n")
+        atomic_write_text(
+            path, "".join(json.dumps(asdict(item), ensure_ascii=False) + "\n" for item in items)
+        )
 
     def _write_json(self, path: Path, payload: dict) -> None:
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
 
     def _flatten(self, inputs) -> Iterable:
         if isinstance(inputs, (str, Path)):

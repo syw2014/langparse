@@ -9,7 +9,7 @@ from typing import Literal
 from langparse.logging import get_logger
 
 logger = get_logger(__name__)
-ProgressState = Literal["running", "completed", "failed", "skipped"]
+ProgressState = Literal["running", "completed", "partial", "failed", "skipped"]
 
 
 @dataclass(frozen=True)
@@ -18,6 +18,7 @@ class ProgressEvent:
 
     A file's lifecycle ends only at phase='file', state='completed'/'failed'.
     Completion does not imply that the result's quality diagnostics are successful.
+    The batch_item phase distinguishes partial output from completed output.
     Unknown amounts remain None. An empty source identifies the batch itself.
     """
 

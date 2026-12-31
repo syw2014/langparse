@@ -99,7 +99,7 @@ def test_skipped_and_failed_inputs_count_as_finished(tmp_path):
     paths = files(tmp_path, "a.txt", "b.txt")
     output = tmp_path / "out"
     output.mkdir()
-    (output / "a.md").write_text("previous", encoding="utf-8")
+    BatchParseService(StubParser()).run(paths[:1], output_dir=output)
     events = []
     result = BatchParseService(StubParser(failed_sources={"b.txt"})).run(
         paths,
@@ -116,7 +116,7 @@ def test_skipped_and_failed_inputs_count_as_finished(tmp_path):
         ("a.txt", "skipped"),
         ("b.txt", "failed"),
     ]
-    assert (output / "a.md").read_text(encoding="utf-8") == "previous"
+    assert (output / "a.md").read_text(encoding="utf-8") == "a.txt"
 
 
 @pytest.mark.parametrize("failure", ["setup", "input", "parse", "output"])
@@ -222,3 +222,41 @@ def test_observer_failure_does_not_fail_batch(tmp_path):
         progress_callback=broken_callback,
     )
     assert result.success_count == 1
+
+
+def test_batch_diagnostics_drive_exports_progress_and_reports(tmp_path):
+    import json
+
+    from langparse.types import ParseDiagnostics
+
+    class DiagnosticParser(StubParser):
+        def parse_result(self, path, **kwargs):
+            parsed = super().parse_result(path, **kwargs)
+            parsed.diagnostics = ParseDiagnostics(
+                status=path.stem, errors=["invalid references"] if path.stem == "failed" else []
+            )
+            return parsed
+
+    paths = files(tmp_path, "success.txt", "partial.txt", "failed.txt")
+    output = tmp_path / "out"
+    events = []
+    result = BatchParseService(DiagnosticParser()).run(
+        paths, output_dir=output, collect_metrics=False, progress_callback=events.append
+    )
+    assert (result.success_count, result.partial_count, result.failed_count) == (1, 1, 1)
+    assert (output / "partial.md").read_text() == "partial.txt"
+    assert not (output / "failed.md").exists()
+    assert {
+        Path(event.source).stem: event.state for event in events if event.phase == "batch_item"
+    } == {"success": "completed", "partial": "partial", "failed": "failed"}
+    report = [
+        json.loads(line) for line in (output / "batch-results.jsonl").read_text().splitlines()
+    ]
+    assert [row["status"] for row in report] == ["failed", "partial", "success"]
+    assert "invalid references" in report[0]["error_message"]
+    summary = json.loads((output / "batch-summary.json").read_text())
+    assert summary["partial_count"] == 1
+    assert summary["partial_sources"] == [str(paths[1])]
+    assert summary["total_pages"] is None
+    assert summary["total_elapsed_seconds"] is None
+    assert summary["average_pages_per_second"] is None

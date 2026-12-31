@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from threading import Lock
 
-from langparse import __version__
+from langparse import __version__, doctor
 from langparse.chunkers.registry import available_chunkers
 from langparse.errors import classify_exception
 from langparse.progress import ProgressEvent
@@ -25,6 +25,7 @@ def build_parser():
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    doctor.add_parser(subparsers)
     parse_cmd = subparsers.add_parser(
         "parse",
         help="parse one document or a batch of documents",
@@ -42,9 +43,28 @@ def build_parser():
         "--strict", action="store_true", help="exit 1 after writing any partial results"
     )
 
+    parse_cmd.add_argument(
+        "--summary",
+        action="store_true",
+        help="write a JSON quality summary per parsed document to stderr",
+    )
+
     batch = parse_cmd.add_argument_group("Batch processing")
     batch.add_argument(
-        "--batch", action="store_true", help="process files or directories (non-recursive)"
+        "--batch", action="store_true", help="process files or directories (shallow by default)"
+    )
+    batch.add_argument("--recursive", action="store_true", help="scan subdirectories")
+    batch.add_argument(
+        "--include",
+        action="append",
+        metavar="GLOB",
+        help="select names or relative paths (repeatable)",
+    )
+    batch.add_argument(
+        "--exclude", action="append", metavar="GLOB", help="exclude matching files (repeatable)"
+    )
+    batch.add_argument(
+        "--retries", type=int, help="extra attempts on temporary parse errors (default: 0)"
     )
     batch.add_argument("--output-dir", help="save outputs and reports in this directory")
     batch.add_argument("--max-workers", type=int, help="number of concurrent workers")
@@ -195,6 +215,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def _run(args, parser) -> int:
+    if args.command == "doctor":
+        return doctor.run(args)
+
     if args.command in ("benchmark-workbook-quality", "eval-workbook"):
         from langparse.services.workbook_quality_benchmark import (
             WorkbookQualityBenchmarkService,
@@ -256,7 +279,19 @@ def _run(args, parser) -> int:
     if args.command != "parse":
         parser.error(f"Unsupported command: {args.command}")
 
+    batch_options = {
+        key: value
+        for key, value in {
+            "recursive": args.recursive,
+            "include": args.include,
+            "exclude": args.exclude,
+            "retries": args.retries,
+        }.items()
+        if value is not None and value is not False
+    }
     if args.batch:
+        if args.retries is not None and args.retries < 0:
+            parser.error("--retries cannot be negative")
         if args.output:
             parser.error("--batch uses --output-dir instead of --output")
         if args.max_workers is not None and args.max_workers < 1:
@@ -264,6 +299,8 @@ def _run(args, parser) -> int:
         if (args.skip_existing or args.metrics) and not args.output_dir:
             parser.error("--skip-existing and --metrics require --output-dir")
     else:
+        if batch_options:
+            parser.error("--recursive, --include, --exclude and --retries require --batch")
         if args.output_dir or args.max_workers is not None or args.skip_existing or args.metrics:
             parser.error(
                 "--output-dir, --max-workers, --skip-existing and --metrics require --batch. "
@@ -337,29 +374,25 @@ def _run(args, parser) -> int:
         parse_kwargs["progress_callback"] = _print_progress
 
     incomplete = False
-    warning_lock = Lock()
 
-    def report_result(parsed: ParsedDocumentResult) -> None:
+    def report_quality(summary: dict) -> None:
         nonlocal incomplete
-        diagnostics = parsed.diagnostics
-        if not diagnostics or diagnostics.status not in {"partial", "failed"}:
-            return
-        details = diagnostics.errors + diagnostics.unsupported_features
-        issues = parsed.metadata.get("ocr_issues", {})
-        if issues:
-            reasons = ", ".join(sorted(set(issues.values())))
-            details.insert(0, f"OCR issues on pages {sorted(issues)}: {reasons}.")
-            if "unavailable" in issues.values():
-                details.insert(1, "Install OCR with pip install 'langparse[ocr]'.")
-        else:
-            details.extend(diagnostics.warnings)
-        message = " ".join(details[:3]) if details else "See --format json for diagnostics."
-        with warning_lock:
-            print(f"langparse: {parsed.source!r}: {diagnostics.status}: {message}", file=sys.stderr)
-            if args.strict or diagnostics.status == "failed":
-                incomplete = True
-
-    parse_kwargs["result_callback"] = report_result
+        status = summary["status"]
+        if args.summary:
+            print(json.dumps(summary, ensure_ascii=False), file=sys.stderr)
+        elif status in {"partial", "failed"}:
+            issues = summary["ocr_issues"]
+            details = []
+            if issues:
+                pages = sorted(map(int, issues))
+                reasons = ", ".join(sorted(set(issues.values())))
+                details.append(f"OCR issues on pages {pages}: {reasons}.")
+            for field in ("suggestions", "errors", "unsupported_features", "warnings"):
+                details.extend(summary[field])
+            message = " ".join(details[:3]) if details else "See --summary for diagnostics."
+            print(f"langparse: {summary['source']!r}: {status}: {message}", file=sys.stderr)
+        if status == "failed" or (args.strict and status == "partial"):
+            incomplete = True
 
     if args.batch:
         # One implementation regardless of flags. Without --output-dir the run
@@ -372,6 +405,7 @@ def _run(args, parser) -> int:
             max_workers=args.max_workers,
             skip_existing=args.skip_existing,
             collect_metrics=args.metrics,
+            **batch_options,
             chunk=args.chunk,
             **chunk_kwargs,
             **parse_kwargs,
@@ -383,17 +417,23 @@ def _run(args, parser) -> int:
                 print(rendered)
         if result.summary.get("total_files") == 0:
             print(
-                "langparse: no supported input files found (directories are non-recursive)",
+                "langparse: no supported input files found. Check filters and --recursive.",
                 file=sys.stderr,
             )
             return 1
         for item in result.items:
+            if item.quality is not None:
+                report_quality(item.quality)
             if item.status == "failed":
                 print(f"langparse: {item.source!r}: {item.error_message}", file=sys.stderr)
         return 1 if result.failed_count or incomplete else 0
 
+    def report_result(parsed: ParsedDocumentResult) -> None:
+        report_quality(parsed.summary())
+
     rendered = service.parse_output(
         args.inputs[0],
+        result_callback=report_result,
         engine_name=engine_name,
         fmt=args.format,
         chunk=args.chunk,

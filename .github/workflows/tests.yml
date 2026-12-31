@@ -43,6 +43,10 @@ jobs:
       - name: Run tests
         run: uv run pytest -q --cov=langparse --cov-report=term-missing --cov-report=xml
 
+      - name: Coverage gate
+        if: matrix.python-version == '3.12'
+        run: uv run coverage report --fail-under=67
+
       - name: Verify an installed wheel with Excel extras only
         run: |
           uv build --wheel --out-dir "$RUNNER_TEMP/wheel-dist"

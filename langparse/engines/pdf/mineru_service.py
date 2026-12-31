@@ -83,7 +83,7 @@ class MinerUServiceManager:
                 raise RuntimeError(
                     "Unable to start local mineru-api service using command: "
                     f"{self.command}. MinerU runtime was not found. Install it with "
-                    '`pip install -U "mineru>=3.4,<4"` (plus the official backend extra '
+                    '`pip install "langparse[mineru]"` (plus the official backend extra '
                     "needed for local inference) or retry with auto_install_runtime=True."
                 )
         try:

@@ -25,7 +25,7 @@ class DocxParser(BaseParser):
             import docx
         except ImportError:
             raise ImportError(
-                "python-docx is required. Install with `pip install python-docx`."
+                'python-docx is required. Install with `pip install "langparse[docx]"`.'
             ) from None
 
         doc = docx.Document(path)

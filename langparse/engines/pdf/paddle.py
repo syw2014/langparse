@@ -20,7 +20,10 @@ def _render_pages(path, dpi):
     try:
         import pypdfium2 as pdfium
     except ImportError:
-        raise ImportError("Install langparse[paddle] to render PDF pages.") from None
+        raise ImportError(
+            "pypdfium2 is required to render PDF pages. "
+            'Install with `pip install "langparse[paddle]"`.'
+        ) from None
 
     with _pdfium_lock:
         doc = pdfium.PdfDocument(path)

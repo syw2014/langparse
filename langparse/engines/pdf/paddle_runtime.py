@@ -64,7 +64,7 @@ def create_pipeline(
             from paddleocr import PPStructureV3
         except ImportError as exc:
             raise ImportError(
-                "Paddle CPU parsing requires pip install 'langparse[paddle]'."
+                'Paddle CPU parsing requires `pip install "langparse[paddle]"`.'
             ) from exc
         finally:
             if previous is None:

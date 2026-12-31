@@ -58,7 +58,10 @@ class SimplePDFEngine(BasePDFEngine):
         try:
             import pdfplumber
         except ImportError:
-            raise ImportError("Please install `pdfplumber` to use the 'simple' engine.") from None
+            raise ImportError(
+                "pdfplumber is required for simple PDF parsing. "
+                'Install with `pip install "langparse[pdf]"`.'
+            ) from None
 
         with pdfplumber.open(file_path) as pdf:
             for i, page in enumerate(pdf.pages):

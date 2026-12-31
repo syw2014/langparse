@@ -78,7 +78,7 @@ class ExcelParser(BaseParser):
             import pandas as pd
         except ImportError:
             raise ImportError(
-                "pandas and openpyxl are required. Install with `pip install pandas openpyxl`."
+                'pandas is required. Install with `pip install "langparse[excel]"`.'
             ) from None
 
         # The extension names one of .csv/.xls/.xlsx, but it can lie -- a
@@ -89,7 +89,10 @@ class ExcelParser(BaseParser):
         reporter.emit("extracting")
         is_legacy_workbook = looks_like_ole_binary(path)
         if is_legacy_workbook:
-            sheets = pd.read_excel(path, sheet_name=None)
+            try:
+                sheets = pd.read_excel(path, sheet_name=None)
+            except ImportError as exc:
+                raise ImportError(f'{exc} Install with `pip install "langparse[excel]"`.') from exc
         else:
             with path.open(encoding="utf-8-sig", newline="") as stream:
                 sample = stream.read(65536)
@@ -146,7 +149,7 @@ class ExcelParser(BaseParser):
         except ImportError:
             raise ImportError(
                 "openpyxl is required for OOXML workbooks. "
-                "Install with `pip install langparse[excel]`."
+                'Install with `pip install "langparse[excel]"`.'
             ) from None
 
         reporter.emit("extracting")
@@ -184,7 +187,10 @@ class ExcelParser(BaseParser):
         )
 
     def _page_for_sheet(self, page_number: int, sheet_name, frame) -> ParsedPageResult:
-        table_markdown = frame.to_markdown(index=False, disable_numparse=True)
+        try:
+            table_markdown = frame.to_markdown(index=False, disable_numparse=True)
+        except ImportError as exc:
+            raise ImportError(f'{exc} Install with `pip install "langparse[excel]"`.') from exc
         heading = f"## Sheet: {sheet_name}\n" if sheet_name is not None else ""
         markdown_content = f"{heading}\n{table_markdown}\n" if heading else table_markdown
 

@@ -52,6 +52,8 @@ class BatchItemResult:
     finished_at: str | None = None
     cache_key: str | None = None
     output_digest: str | None = None
+    attempts: int = 0
+    quality: dict[str, Any] | None = None
 
 
 @dataclass

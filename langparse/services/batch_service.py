@@ -10,17 +10,33 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
+from urllib.error import HTTPError, URLError
 
 from langparse.engines.pdf.page_integrity import require_complete_pages
-from langparse.errors import classify_exception
+from langparse.errors import ErrorType, classify_exception
 from langparse.metrics import BatchItemResult, BatchRunResult, collect_parse_metrics
-from langparse.parsers.registry import is_supported
 from langparse.progress import ProgressCallback, ProgressReporter
+from langparse.services.batch_inputs import Patterns, select_inputs
 from langparse.services.incremental import digest_file, input_key, options_digest, previous_outputs
 from langparse.services.output_paths import resolve_output_paths
 from langparse.services.parse_service import ParseService
 from langparse.services.safe_output import atomic_write_text, validate_destinations
 from langparse.workbooks.modeling import WorkbookDisambiguation
+
+
+def _transient(exc: Exception) -> bool:
+    """Only retry temporary parse failures, never validation or output errors."""
+    if classify_exception(exc).error_type == ErrorType.ENGINE_TIMEOUT:
+        return True
+    seen = set()
+    while isinstance(exc, Exception) and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, HTTPError):
+            return exc.code in (408, 429, 502, 503, 504)
+        if isinstance(exc, (ConnectionError, BlockingIOError)):
+            return True
+        exc = exc.reason if isinstance(exc, URLError) else exc.__cause__
+    return False
 
 
 class BatchParseService:
@@ -44,9 +60,20 @@ class BatchParseService:
         api_key: str | None = None,
         base_url: str | None = None,
         progress_callback: ProgressCallback | None = None,
+        retries: int = 0,
+        recursive: bool = False,
+        include: Patterns = None,
+        exclude: Patterns = None,
         **kwargs,
     ) -> BatchRunResult:
-        """Parse a batch, serializing optional callbacks across worker threads."""
+        """Parse a batch, serializing optional callbacks across worker threads.
+
+        Directory traversal is shallow unless recursive=True. Globs without a slash
+        match basenames at any depth. Other globs match paths relative to each input
+        directory, with ** matching zero or more directories. Exclusions take priority.
+        """
+        if type(retries) is not int or retries < 0:
+            raise ValueError("retries must be a non-negative integer")
         callback_lock = RLock()
 
         def notify(event):
@@ -65,6 +92,7 @@ class BatchParseService:
                 max_workers,
                 skip_existing,
                 fail_fast,
+                retries,
                 collect_metrics,
                 chunk,
                 chunk_profile,
@@ -75,6 +103,9 @@ class BatchParseService:
                 callback,
                 reporter,
                 counts,
+                recursive=recursive,
+                include=include,
+                exclude=exclude,
                 **kwargs,
             )
         except Exception:
@@ -90,6 +121,7 @@ class BatchParseService:
         max_workers,
         skip_existing,
         fail_fast,
+        retries,
         collect_metrics,
         chunk,
         chunk_profile,
@@ -100,6 +132,9 @@ class BatchParseService:
         progress_callback,
         reporter,
         counts,
+        recursive,
+        include,
+        exclude,
         **kwargs,
     ) -> BatchRunResult:
         # No output directory means render to memory and let the caller print;
@@ -108,7 +143,9 @@ class BatchParseService:
         if output_dir is not None:
             output_dir.mkdir(parents=True, exist_ok=True)
 
-        paths = self.expand_inputs(inputs)
+        paths = self.expand_inputs(
+            inputs, recursive=recursive, include=include, exclude=exclude, output_dir=output_dir
+        )
         counts["total_units"] = len(paths)
         reporter.emit("batch", unit="files", **counts)
         worker_count = max_workers or min(4, os.cpu_count() or 1)
@@ -167,6 +204,7 @@ class BatchParseService:
                 previous,
                 signature,
                 fail_fast,
+                retries,
                 collect_metrics,
                 chunk,
                 chunk_profile,
@@ -217,21 +255,10 @@ class BatchParseService:
         reporter.emit("batch", state="completed", unit="files", **counts)
         return result
 
-    def expand_inputs(self, inputs) -> list[Path]:
-        paths: list[Path] = []
-        for item in self._flatten(inputs):
-            path = Path(item)
-            if not path.exists():
-                raise FileNotFoundError(f"File not found: {path}")
-            if path.is_dir():
-                paths.extend(
-                    sorted(
-                        child for child in path.iterdir() if child.is_file() and is_supported(child)
-                    )
-                )
-            else:
-                paths.append(path)
-        return sorted(paths)
+    def expand_inputs(
+        self, inputs, *, recursive=False, include=None, exclude=None, output_dir=None
+    ) -> list[Path]:
+        return select_inputs(self._flatten(inputs), recursive, include, exclude, output_dir)
 
     def _run_one(
         self,
@@ -243,6 +270,7 @@ class BatchParseService:
         previous: dict[str, str],
         signature: str | None,
         fail_fast: bool,
+        retries: int,
         collect_metrics: bool,
         chunk: bool,
         chunk_profile: str | None,
@@ -254,6 +282,7 @@ class BatchParseService:
         **kwargs,
     ) -> tuple[BatchItemResult, str | None]:
         """Return the report item and, when nothing was written, the rendered text."""
+        attempts = 0
         started_at = self._utc_now()
         start = time.perf_counter()
         try:
@@ -286,21 +315,33 @@ class BatchParseService:
                 }.items()
                 if value is not None
             }
-            parsed = self.parse_service.parse_result(
-                path,
-                engine_name=engine_name,
-                engine=engine,
-                chunk=chunk,
-                chunk_profile=chunk_profile,
-                workbook_disambiguation=workbook_disambiguation,
-                **workbook_model_kwargs,
-                **kwargs,
-            )
+            while True:
+                attempts += 1
+                try:
+                    parsed = self.parse_service.parse_result(
+                        path,
+                        engine_name=engine_name,
+                        engine=engine,
+                        chunk=chunk,
+                        chunk_profile=chunk_profile,
+                        workbook_disambiguation=workbook_disambiguation,
+                        **workbook_model_kwargs,
+                        **kwargs,
+                    )
+                    break
+                except Exception as exc:
+                    if attempts > retries or not _transient(exc):
+                        raise
+                    ProgressReporter(path, kwargs.get("progress_callback")).emit(
+                        "retry", message=f"retry {attempts}/{retries} ({type(exc).__name__})"
+                    )
+                    time.sleep(min(0.25 * 2 ** min(attempts - 1, 5), 5))
             require_complete_pages(parsed)
             diagnostics = parsed.diagnostics
             if diagnostics and diagnostics.status == "failed":
                 raise ValueError("; ".join(diagnostics.errors) or "Document diagnostics failed")
-            status = "partial" if diagnostics and diagnostics.status == "partial" else "success"
+            quality = parsed.summary()
+            status = "partial" if quality["status"] == "partial" else "success"
             if result_callback is not None:
                 result_callback(parsed)
             chunks = parsed.chunks if chunk else None
@@ -315,6 +356,8 @@ class BatchParseService:
                 BatchItemResult(
                     source=str(path),
                     status=status,
+                    attempts=attempts,
+                    quality=quality,
                     cache_key=key if status == "success" else None,
                     output_digest=hashlib.sha256(rendered.encode()).hexdigest()
                     if key and status == "success"
@@ -331,7 +374,9 @@ class BatchParseService:
             if fail_fast:
                 raise
             classified = classify_exception(exc)
-            return self._failed_item(path, engine_name, classified, started_at), None
+            item = self._failed_item(path, engine_name, classified, started_at)
+            item.attempts = attempts
+            return item, None
 
     def _failed_item(self, path, engine_name, classified, started_at) -> BatchItemResult:
         return BatchItemResult(
@@ -350,6 +395,7 @@ class BatchParseService:
         total_elapsed = sum(metrics.elapsed_seconds for metrics in measured)
         return {
             "total_files": len(items),
+            "retry_count": sum(max(item.attempts - 1, 0) for item in items),
             "success_count": sum(1 for item in items if item.status == "success"),
             "partial_count": sum(1 for item in items if item.status == "partial"),
             "failed_count": sum(1 for item in items if item.status == "failed"),

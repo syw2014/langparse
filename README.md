@@ -102,6 +102,8 @@ A single output ending in `.json` selects generic JSON unless you specify `--for
 Choose `workbook-json` explicitly for a Workbook Bundle. Partial results produce a warning on stderr.
 With `--strict`, the CLI writes available content and exits with status 1 for partial results.
 Run `python -m langparse parse --help` for grouped options.
+Enable tab completion with `eval "$(langparse completion bash)"` in `~/.bashrc`. For zsh, save
+`langparse completion zsh` as a `_langparse` file on your `fpath`, e.g. `~/.zfunc/_langparse`.
 
 ### Inspect Excel as structure
 

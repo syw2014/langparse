@@ -96,6 +96,8 @@ langparse parse docs/ --batch --chunk --metrics --output-dir out
 `.json` 结尾时自动输出通用 JSON，显式 `--format` 优先。工作簿专用 JSON 需指定 `workbook-json`。
 解析不完整时，CLI 在标准错误中提示原因，保留可用内容。`--strict` 让这类任务以状态码 1 退出。
 也可用 `python -m langparse parse --help` 查看分组参数。
+在 `~/.bashrc` 中加入 `eval "$(langparse completion bash)"` 启用 Tab 补全。zsh 用户把
+`langparse completion zsh` 的输出保存为 `fpath` 目录下的 `_langparse` 文件（如 `~/.zfunc/_langparse`）。
 
 ### 读取 Excel 逻辑表
 

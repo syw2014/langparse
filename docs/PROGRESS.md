@@ -86,7 +86,7 @@ Excel 则不止提取文本，而是尽可能保留事实、恢复业务结构�
 | Benchmark | 可用 | 通用解析 benchmark 提供结构阈值 + 保真度（文本编辑距离 / 表格 TEDS）；工作簿歧义 benchmark 评估模型消歧；整份工作簿 quality benchmark 以 13 份公开 tuning fixture 评估 Block、表头、行角色、表单/矩阵、续接、source refs、fallback 和对象覆盖，并提供不可变报告与非回归门 |
 | 测试 CI | 可用 | `tests.yml`：Python 3.10–3.13 矩阵 + coverage + ruff |
 
-"813 passed，1 skipped" 指本次本地完整测试结果，不等同于覆盖率。CI 会产出 coverage 报告，但**尚未设置覆盖率门槛**。
+"813 passed，1 skipped" 指本次本地完整测试结果，不等同于覆盖率。CI 产出 coverage 报告，并在 Python 3.12 上执行 67% 的最低覆盖率门槛（2026-12-31 于仅 dev extras 的 CI 同等环境实测 68%，1011 passed、2 skipped）。
 
 ### 解析进度验证（2026-09-16）
 

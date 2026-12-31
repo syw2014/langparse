@@ -43,6 +43,8 @@ def is_supported(file_path) -> bool:
 
 
 def unsupported_extension_error(file_path) -> ValueError:
+    from langparse.errors import UnsupportedFormatError
+
     suffix = Path(file_path).suffix.lower() or "(no extension)"
     supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
-    return ValueError(f"Unsupported file extension: {suffix}. Supported: {supported}")
+    return UnsupportedFormatError(f"Unsupported file extension: {suffix}. Supported: {supported}")

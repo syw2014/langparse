@@ -7,6 +7,7 @@ from langparse.engines.pdf.mineru_client import MinerUClient
 from langparse.engines.pdf.mineru_service import MinerUServiceManager
 from langparse.engines.pdf.page_integrity import check_pdf_pages, source_page_count
 from langparse.engines.pdf.simple import BasePDFEngine
+from langparse.errors import EngineUnavailableError
 from langparse.progress import ProgressCallback, ProgressReporter
 from langparse.types import ParsedDocumentResult, ParsedElement, ParsedPageResult
 
@@ -111,7 +112,7 @@ class MinerUEngine(BasePDFEngine):
             return "cuda" if self._cuda_available() else "cpu"
 
         if requested_device == "cuda" and not self._cuda_available():
-            raise RuntimeError("CUDA was requested for MinerU but is not available.")
+            raise EngineUnavailableError("CUDA was requested for MinerU but is not available.")
 
         return requested_device
 

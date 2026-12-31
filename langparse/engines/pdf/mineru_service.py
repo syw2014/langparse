@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from langparse.engines.pdf.mineru_client import MinerUClient
+from langparse.errors import EngineUnavailableError
 
 
 class MinerUServiceManager:
@@ -80,7 +81,7 @@ class MinerUServiceManager:
             if self.auto_install_runtime:
                 self._install_runtime()
             else:
-                raise RuntimeError(
+                raise EngineUnavailableError(
                     "Unable to start local mineru-api service using command: "
                     f"{self.command}. MinerU runtime was not found. Install it with "
                     '`pip install "langparse[mineru]"` (plus the official backend extra '
@@ -94,7 +95,7 @@ class MinerUServiceManager:
                 env=env,
             )
         except FileNotFoundError as exc:
-            raise RuntimeError(
+            raise EngineUnavailableError(
                 f"Unable to start local mineru-api service using command: {self.command}"
             ) from exc
 

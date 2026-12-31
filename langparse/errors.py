@@ -27,6 +27,14 @@ class ClassifiedError:
     message: str
 
 
+class UnsupportedFormatError(ValueError):
+    """No parser matches the input extension or content."""
+
+
+class EngineUnavailableError(RuntimeError):
+    """The requested engine cannot run in this environment."""
+
+
 def classify_exception(exc: BaseException) -> ClassifiedError:
     message = str(exc)
     lowered = message.lower()
@@ -39,13 +47,21 @@ def classify_exception(exc: BaseException) -> ClassifiedError:
         return ClassifiedError(ErrorType.FILE_NOT_FOUND, message)
     if isinstance(exc, ImportError):
         return ClassifiedError(ErrorType.DEPENDENCY_MISSING, message)
+    if isinstance(exc, UnsupportedFormatError):
+        return ClassifiedError(ErrorType.UNSUPPORTED_FORMAT, message)
+    if isinstance(exc, EngineUnavailableError):
+        return ClassifiedError(ErrorType.ENGINE_UNAVAILABLE, message)
     if "unsupported file extension" in lowered:
         return ClassifiedError(ErrorType.UNSUPPORTED_FORMAT, message)
     if "cuda" in lowered and "not available" in lowered:
         return ClassifiedError(ErrorType.ENGINE_UNAVAILABLE, message)
     if "unable to start local mineru-api" in lowered:
         return ClassifiedError(ErrorType.ENGINE_UNAVAILABLE, message)
-    if _is_timeout(exc) or re.search(r"\btimed out\b", lowered):
+    # Message wording alone is only trusted for runtime failures; value errors
+    # may quote document text that merely mentions a timeout.
+    if _is_timeout(exc) or (
+        isinstance(exc, (RuntimeError, OSError)) and re.search(r"\btimed out\b", lowered)
+    ):
         return ClassifiedError(ErrorType.ENGINE_TIMEOUT, message)
     if "ocr" in lowered and "unavailable" in lowered:
         return ClassifiedError(ErrorType.OCR_UNAVAILABLE, message)

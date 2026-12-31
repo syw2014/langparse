@@ -58,3 +58,21 @@ def test_backend_text_timeout_fallback_remains_supported():
     assert (
         classify_exception(RuntimeError("request timed out")).error_type == ErrorType.ENGINE_TIMEOUT
     )
+
+
+def test_typed_errors_classify_without_message_keywords():
+    from langparse.errors import EngineUnavailableError, UnsupportedFormatError
+
+    assert (
+        classify_exception(UnsupportedFormatError("no parser for this input")).error_type
+        == ErrorType.UNSUPPORTED_FORMAT
+    )
+    assert (
+        classify_exception(EngineUnavailableError("backend missing")).error_type
+        == ErrorType.ENGINE_UNAVAILABLE
+    )
+
+
+def test_value_error_quoting_document_text_is_not_execution_timeout():
+    exc = ValueError('cell text says "request timed out"')
+    assert classify_exception(exc).error_type == ErrorType.PARSE_FAILED

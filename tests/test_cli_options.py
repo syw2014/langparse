@@ -16,6 +16,7 @@ from langparse.cli import main
         (["--chunk-profile", "analysis"], "requires --chunk"),
         (["--format", "csv"], "workbook-json"),
         (["--list"], "--batch"),
+        (["--ocr-fallback", "bogus"], "invalid choice"),
     ],
 )
 def test_invalid_options_fail_before_opening_input(options, hint, capsys):

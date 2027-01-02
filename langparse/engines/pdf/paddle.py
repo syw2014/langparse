@@ -162,8 +162,12 @@ class PaddleStructureEngine(BasePDFEngine):
             raise ValueError("PaddleStructureEngine only supports device='cpu'.")
         if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi <= 0:
             raise ValueError("dpi must be a positive integer")
-        if ocr_fallback not in (None, "dtocr"):
-            raise ValueError("Paddle ocr_fallback must be 'dtocr' or None")
+        if ocr_fallback not in (None, "dtocr", "off"):
+            raise ValueError("Paddle ocr_fallback must be 'dtocr', 'off' or None")
+        if ocr_fallback is None and not self.dt_tables:
+            from langparse.engines.pdf.dtocr_runtime import available
+
+            ocr_fallback = "dtocr" if dtocr_endpoint or available(dtocr_dir) else "off"
         self.use_dt = self.dt_tables or ocr_fallback == "dtocr"
         self.dtocr_dir = dtocr_dir
         self.dt_client = None

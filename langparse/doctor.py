@@ -93,7 +93,14 @@ def _local_models(engine, args, issues, notes):
         issues.append(
             f"Missing or incomplete Paddle models: {', '.join(missing)}. Check --model-dir."
         )
-    if engine == "dtocr" or cfg.get("ocr_fallback") == "dtocr":
+    from langparse.engines.pdf.dtocr_runtime import available
+
+    auto = (
+        engine == "paddle"
+        and cfg.get("ocr_fallback") is None
+        and available(args.dtocr_dir or cfg.get("dtocr_dir"))
+    )
+    if engine == "dtocr" or cfg.get("ocr_fallback") == "dtocr" or auto:
         if cfg.get("dtocr_endpoint"):
             notes.append("DT-OCR endpoint configured; connectivity not tested.")
             return
@@ -151,8 +158,8 @@ def run(args) -> int:
         selected = args.engine
     elif selected == "simple":
         selected = "pdf"
-    if args.dtocr_dir and selected and selected != "dtocr":
-        raise ValueError("--dtocr-dir requires --engine dtocr.")
+    if args.dtocr_dir and selected and selected not in ("dtocr", "paddle"):
+        raise ValueError("--dtocr-dir requires --engine dtocr or paddle.")
     if args.model_dir and selected and selected not in _ENGINES:
         raise ValueError("--model-dir requires --engine paddle, dtocr, deepdoc or mineru.")
     checks = [_check(name, args) for name in ([selected] if selected else [*_MODULES, "dtocr"])]

@@ -128,7 +128,11 @@ def build_parser():
     )
     pdf.add_argument("--dtocr-dir", help="Directory of local DT-OCR GGUF files")
     pdf.add_argument("--dtocr-endpoint", help="Loopback llama-server URL")
-    pdf.add_argument("--ocr-fallback", choices=["dtocr"], help="Review Paddle OCR regions")
+    pdf.add_argument(
+        "--ocr-fallback",
+        choices=["dtocr", "off"],
+        help="Review Paddle OCR regions (default: auto when local DT-OCR is ready)",
+    )
 
     mineru = parse_cmd.add_argument_group("MinerU runtime and API")
     mineru.add_argument("--download-dir", help="model download directory")

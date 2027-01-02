@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import shutil
 import socket
 import subprocess
 import time
@@ -10,6 +11,16 @@ from http.client import HTTPConnection, HTTPException
 from pathlib import Path
 
 from langparse.engines.pdf.dtocr_client import DTClient
+
+FILES = ("DT-OCR-1.0-Q8_0.gguf", "mmproj-DT-OCR-1.0-f16.gguf")
+
+
+def available(directory=None) -> bool:
+    """Offline readiness: both GGUF files non-empty and llama-server on PATH."""
+    if not shutil.which("llama-server"):
+        return False
+    root = Path(directory or Path.home() / ".cache/langparse/dtocr").expanduser()
+    return all((root / name).is_file() and (root / name).stat().st_size for name in FILES)
 
 
 @contextmanager

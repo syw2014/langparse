@@ -19,6 +19,7 @@
 - 新增零依赖的 `langparse completion bash|zsh`，按当前 CLI 参数和取值自动生成补全脚本。
 - CI 的 Python 3.12 任务增加 67% 最低覆盖率门槛（仅 dev 依赖环境实测 68%）。
 - 新增引擎接入契约文档：注册、页与 metadata 义务、类型化错误和接入测试清单。
+- Paddle 在本机 DT-OCR 权重与 llama-server 就绪时默认启用区域复核，`--ocr-fallback off` 可关闭。依据为两族样本的召回、误改与清洁页误触发测量。
 
 ## [0.1.3] - 2026-12-27
 

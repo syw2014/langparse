@@ -225,7 +225,7 @@ flowchart LR
   单独安装 `langparse[paddle]` 后，用 `--engine paddle` 解析时默认将缺失的模型下载到 `~/.cache/langparse/paddle`，缓存完整后可离线复用。
   可通过 `--model-dir`、Python 参数 `model_dir`、环境变量 `LANGPARSE_PADDLE_MODEL_DIR` 或配置项 `engines.paddle.model_dir`
   指定目录。自定义目录只补齐缺失或为空的文件，保留已有非空文件。若要禁用下载，使用 `--model-policy require_existing`。
-  [DT-OCR 本地 CPU 模式](docs/DT_OCR_CPU_2026-12-30.md#使用方法)支持通过 `--engine paddle --ocr-fallback dtocr` 复核疑难区域，也可用 `--engine dtocr` 识别整张表格。
+  [DT-OCR 本地 CPU 模式](docs/DT_OCR_CPU_2026-12-30.md#使用方法)支持复核 Paddle 疑难区域，也可用 `--engine dtocr` 识别整张表格。本机 DT-OCR 权重与 llama-server 就绪时区域复核默认启用；`--ocr-fallback off` 关闭，`--ocr-fallback dtocr` 强制启用。召回、误改与清洁页误触发证据见[两族测量报告](docs/DT_OCR_AUTO_REVIEW_2027-01-01.md)。
 - **下游可直接消费**：统一 Markdown/JSON、带来源引用的 chunks、批处理、指标和质量检查。
 - **可选模型辅助**：工作簿消歧必须显式启用；默认路径保持离线、确定性。
 

@@ -294,7 +294,7 @@ views derived from it, not replacements for it.
   `--model-dir`, Python's `model_dir`, `LANGPARSE_PADDLE_MODEL_DIR` or `engines.paddle.model_dir`.
   In a custom directory, Paddle fills in missing or empty files and preserves nonempty files.
   Use `--model-policy require_existing` to disable downloads.
-  [Local DT-OCR](docs/DT_OCR_CPU_2026-12-30.md#使用方法) can review uncertain Paddle regions with `--engine paddle --ocr-fallback dtocr` or recognize detected tables with `--engine dtocr`. Both require Paddle and a local llama-server with DT-OCR weights.
+  [Local DT-OCR](docs/DT_OCR_CPU_2026-12-30.md#使用方法) can review uncertain Paddle regions or recognize detected tables with `--engine dtocr`. Region review turns on automatically when the local DT-OCR weights and llama-server are ready; `--ocr-fallback off` disables it and `--ocr-fallback dtocr` forces it on. Both modes require Paddle and a local llama-server with DT-OCR weights. See the [two-family measurement](docs/DT_OCR_AUTO_REVIEW_2027-01-01.md) for recall, false-correction and clean-page false-trigger evidence.
 - **Downstream-ready output:** normalized Markdown/JSON, source-aware chunks,
   batch processing, metrics, and quality checks.
 - **Optional model assistance:** explicit opt-in workbook disambiguation; the

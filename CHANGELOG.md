@@ -20,6 +20,7 @@ the pre-release development history.
 - Add dependency-free `langparse completion bash|zsh`, generated from the live CLI options and choices.
 - Enforce a 67% minimum coverage gate on the Python 3.12 CI job (measured 68% in a dev-only environment).
 - Document the engine integration contract: registration, page and metadata obligations, typed errors, and the onboarding test checklist.
+- Paddle enables DT-OCR region review by default when local weights and llama-server are ready; `--ocr-fallback off` opts out. Backed by a two-family measurement of recall, false corrections and clean-page false triggers.
 
 ## [0.1.3] - 2026-12-27
 

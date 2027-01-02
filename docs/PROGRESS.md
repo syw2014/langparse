@@ -257,7 +257,7 @@ langparse/
 ### 通用工具集：已完成与待补工程明细
 
 1. ✅ **已完成（2026-08-05）——把 DeepDoc 从占位实现补成真实可用**：[langparse/engines/pdf/deepdoc_engine.py](../langparse/engines/pdf/deepdoc_engine.py) 现在是移植自 RAGFlow 的完整 OCR + 版面分析 + 表格结构识别流水线（ONNX/CPU 推理，见 `langparse/engines/pdf/deepdoc/`），已注册进 `ENGINE_MAP`，`--engine deepdoc` 端到端可用，CLI 无需新增任何 flag（`--device` `--model-dir` `--download-dir` `--model-policy` 本就是通用转发的 kwargs）。用真实扫描件 PDF 做过一次人工冒烟验证（非 CI 用例，模型从 HuggingFace `InfiniFlow/deepdoc` 首次运行时下载到 `~/.langparse/models/deepdoc`）：产出的 `markdown_content` 是可读的中文文本和结构化表格，整体非乱码非空。对照源图像逐项核对后，发现两类已知局限而非"完美识别"：字符级 OCR 误差（"竣工"识别成"峻工"、两处日期字段缺字/错位，属扫描件 OCR 正常范围）之外，表格结构重建在复杂版式下有真实缺陷——源文档一段竖排多字标签被表格结构识别器拆成 5 行乱序字符，另有 2 行在源图像里找不到对应内容，疑似红色签章文字碎片被误判为单元格；后者是表格结构还原本身的局限，不是简单的字符识别误差（见上方完成度表 DeepDoc 行的注记）。这证明 DeepDoc 后端可实际运行，但复杂版式下的表格重建仍有明确边界，不宜宣称“识别干净”。
-2. **文档化“新引擎接入契约”**：`BaseEngine.process()` / `PageResult`（[core/engine.py](../langparse/core/engine.py)）接口已经存在，但没有一份面向贡献者的说明——新引擎要实现什么、必须保证什么输出形状、哪些 metadata 字段是引擎特定的。缺少这份文档会让后续后端的接入方式和用户体验发生漂移。
+2. ✅ **已完成（2027-01-02）——文档化“新引擎接入契约”**：[ENGINE_CONTRACT.md](ENGINE_CONTRACT.md) 以五个现有引擎的实际行为为准，写明注册与选择、`PageResult` 字段义务、跨引擎保留 metadata 键、私有键登记、类型化错误与降级、接入测试清单。
 3. **审计路由与配置参数的归属**：
    - ✅ **已修复（2026-08-04）——路由曾经只信扩展名**：`parser_kind_for()` 之前纯按后缀查表，文件后缀被改错（比如真实内容是 xlsx 却存成 .csv，或反过来）会直接路由到错误的解析器，静默产出乱码而不是报错。现在 `parsers/sniff.py` 先按内容嗅探（PDF 魔数、OOXML zip 包内部路径判断 docx/xlsx），嗅探结果确定时覆盖扩展名；嗅探不出结论时（纯文本、旧版 OLE 二进制 `.doc`/`.xls`）才退回扩展名，行为不变。`ExcelParser` 内部的 csv/workbook 分支同步改为按内容判定。零新增依赖（zipfile 是标准库）。已知局限：旧版 OLE 复合文档格式（pre-2007 `.doc`/`.xls`）内部结构需要额外依赖才能精确解析，目前只能识别"是不是 OLE 容器"，识别不出具体是 doc 还是 xls，这种情况下继续退回扩展名。
    - ⬜ **仍待确认**：`--device` `--model-dir` `--download-dir` `--model-policy` 已确认是通用转发（`langparse/cli.py` 里按 kwargs 过滤转发给引擎构造函数，非 MinerU 专属分支）——DeepDoc 接入时原样复用了这套参数，没有为它单独改配置层，这一点是好消息。但 `--api-url` `--api-host` `--api-port` `--api-command` `--api-start-timeout` `--auto-install-runtime` `--runtime-package` 这组仍然明显比其他引擎多，且是 MinerU 独立服务生命周期管理特有的概念（DeepDoc 进程内运行，完全用不到）。这组参数要不要在配置层做区分（比如引擎自己声明支持哪些参数），还没有结论——不算"倾斜"，但也还没有证据证明未来第三个引擎接入时不会重演。
@@ -279,6 +279,7 @@ langparse/
 
 ## 设计文档
 
+- `docs/ENGINE_CONTRACT.md`（新引擎接入契约）
 - `docs/superpowers/specs/2026-04-16-parser-platform-mineru-design.md`
 - `docs/superpowers/specs/2026-06-02-langparse-product-readiness-design.md`
 - `docs/superpowers/specs/2026-07-30-semantic-chunking-design.md`

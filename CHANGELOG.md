@@ -19,6 +19,7 @@ the pre-release development history.
 - Classify unsupported-format and engine-unavailable errors by exception type. Quoted document text mentioning a timeout no longer triggers retry classification.
 - Add dependency-free `langparse completion bash|zsh`, generated from the live CLI options and choices.
 - Enforce a 67% minimum coverage gate on the Python 3.12 CI job (measured 68% in a dev-only environment).
+- Document the engine integration contract: registration, page and metadata obligations, typed errors, and the onboarding test checklist.
 
 ## [0.1.3] - 2026-12-27
 
